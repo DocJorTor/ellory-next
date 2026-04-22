@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -9,6 +10,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.core.db import get_session, get_sessionmaker
 from app.core.logger import logger
+from app.core.settings import get_settings
 from app.db import service
 from app.db.models import Project, Run
 from app.graph.schemas import (
@@ -84,22 +86,33 @@ async def generate(
 
     graph = request.app.state.graph
     config = _config(thread_id, request)
+    settings = get_settings()
     try:
-        final_state = await graph.ainvoke(_initial_state(thread_id, body.idea), config=config)
+        final_state = await asyncio.wait_for(
+            graph.ainvoke(_initial_state(thread_id, body.idea), config=config),
+            timeout=settings.generate_timeout_s,
+        )
+    except asyncio.TimeoutError:
+        logger.error(f"Graph invocation timed out after {settings.generate_timeout_s}s")
+        await service.mark_run_failed(session, run, "timeout")
+        await service.mark_project_failed(session, project)
+        await session.commit()
+        raise HTTPException(status_code=504, detail="Pipeline timed out — try again") from None
     except Exception as exc:
         logger.exception(f"Graph invocation failed: {exc}")
         await service.mark_run_failed(session, run, str(exc))
         await service.mark_project_failed(session, project)
         await session.commit()
-        raise HTTPException(status_code=500, detail="graph execution failed") from exc
+        raise HTTPException(status_code=500, detail="Pipeline failed — check server logs") from exc
 
     errors = final_state.get("errors") or []
     if errors:
         err_str = "; ".join(errors)
+        logger.error(f"Graph finished with errors: {err_str}")
         await service.mark_run_failed(session, run, err_str)
         await service.mark_project_failed(session, project)
         await session.commit()
-        raise HTTPException(status_code=500, detail=err_str)
+        raise HTTPException(status_code=500, detail="Pipeline failed — check server logs")
 
     refined_dict = final_state["refined_idea"]
     refined = RefinedIdea(**refined_dict)
@@ -247,44 +260,49 @@ async def _stream_graph(
     except Exception as exc:
         logger.exception(f"Stream graph failed: {exc}")
         errors.append(str(exc))
-
-    async with sessionmaker() as session:
-        run = await session.get(Run, run_id)
-        project = await session.get(Project, project_id)
-        if errors or refined_dict is None:
-            err_str = "; ".join(errors) or "no refined_idea produced"
-            if run is not None:
-                await service.mark_run_failed(session, run, err_str)
-            if project is not None:
-                await service.mark_project_failed(session, project)
+    finally:
+        # Always persist run state — even if the SSE client disconnected
+        # mid-stream, we must not leave the run stuck as 'running'.
+        # NOTE: no yield or return here; those happen after this block.
+        async with sessionmaker() as session:
+            run = await session.get(Run, run_id)
+            project = await session.get(Project, project_id)
+            if errors or refined_dict is None:
+                err_str = "; ".join(errors) or "no refined_idea produced"
+                if run is not None:
+                    await service.mark_run_failed(session, run, err_str)
+                if project is not None:
+                    await service.mark_project_failed(session, project)
+            else:
+                refined = RefinedIdea(**refined_dict)
+                if project is not None:
+                    await service.update_project_with_refined_idea(
+                        session, project, title=refined.title, refined_idea=refined_dict
+                    )
+                    await service.persist_decisions(
+                        session, project_id=project.id, decisions=decision_dicts
+                    )
+                    await service.persist_architecture_proposals(
+                        session, project_id=project.id, proposals=proposal_dicts
+                    )
+                    await service.persist_critic_reviews(
+                        session, project_id=project.id, reviews=review_dicts
+                    )
+                    if plan_dict:
+                        await service.persist_implementation_plan(
+                            session, project_id=project.id, plan=plan_dict
+                        )
+                    if code_review_dicts:
+                        await service.persist_code_reviews(
+                            session, project_id=project.id, reviews=code_review_dicts
+                        )
+                if run is not None:
+                    await service.mark_run_completed(session, run)
             await session.commit()
-            yield {"event": "error", "data": json.dumps({"error": err_str})}
-            return
-        refined = RefinedIdea(**refined_dict)
-        if project is not None:
-            await service.update_project_with_refined_idea(
-                session, project, title=refined.title, refined_idea=refined_dict
-            )
-            await service.persist_decisions(
-                session, project_id=project.id, decisions=decision_dicts
-            )
-            await service.persist_architecture_proposals(
-                session, project_id=project.id, proposals=proposal_dicts
-            )
-            await service.persist_critic_reviews(
-                session, project_id=project.id, reviews=review_dicts
-            )
-            if plan_dict:
-                await service.persist_implementation_plan(
-                    session, project_id=project.id, plan=plan_dict
-                )
-            if code_review_dicts:
-                await service.persist_code_reviews(
-                    session, project_id=project.id, reviews=code_review_dicts
-                )
-        if run is not None:
-            await service.mark_run_completed(session, run)
-        await session.commit()
+
+    if errors or refined_dict is None:
+        yield {"event": "error", "data": json.dumps({"error": "Pipeline failed — check server logs"})}
+        return
 
     yield {
         "event": "done",

@@ -2,11 +2,12 @@ import time
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.core.llm import get_chat_model
+from app.core.llm import get_chat_model, retry_on_transient
 from app.core.logger import log_node_end, log_node_start, logger
 from app.graph.prompts import load_prompt
 from app.graph.schemas import ImplementationPlan
 from app.graph.state import ElloryState
+from app.graph.utils import format_refined_idea
 
 NODE = "planner"
 
@@ -24,10 +25,7 @@ def _format_context(state: ElloryState) -> str:
 
     parts = [
         "# Refined idea",
-        f"**Title:** {ri.get('title', '(unknown)')}",
-        f"**Target audience:** {ri.get('target_audience', '(unknown)')}",
-        f"**Core problem:** {ri.get('core_problem', '(unknown)')}",
-        f"**Scope:** {ri.get('scope', '(unknown)')}",
+        *format_refined_idea(ri),
         "",
         "# Prior decisions",
     ]
@@ -83,13 +81,9 @@ def _format_context(state: ElloryState) -> str:
             )
 
     research = state.get("research_notes") or []
-    if research:
-        parts.append("")
-        parts.append("# Live docs from Context7 (use these for file contents — ignore stale training patterns)")
-        for note in research:
-            parts.append(f"\n## {note['library']} — {note['query']}")
-            parts.append(f"_source: {note['library_id']}_")
-            parts.append(note["docs"])
+    # Research notes are omitted from the planner context. The planner produces
+    # a file structure / phase list — it does not write file contents and doesn't
+    # need live library docs. The Builder calls query-docs at runtime per phase.
 
     parts.append("")
     parts.append("Produce the ordered implementation plan now.")
@@ -103,7 +97,7 @@ async def planner_node(state: ElloryState) -> dict:
 
     try:
         model = get_chat_model().with_structured_output(ImplementationPlan)
-        result: ImplementationPlan = await model.ainvoke(
+        result: ImplementationPlan = await retry_on_transient(model.ainvoke)(
             [
                 SystemMessage(content=_load_prompt()),
                 HumanMessage(content=_format_context(state)),

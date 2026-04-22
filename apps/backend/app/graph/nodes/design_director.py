@@ -11,11 +11,12 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.core.llm import get_chat_model
+from app.core.llm import get_chat_model, retry_on_transient
 from app.core.logger import log_node_end, log_node_start, logger
 from app.graph.prompts import load_prompt
 from app.graph.schemas import DesignBrief
 from app.graph.state import ElloryState
+from app.graph.utils import format_refined_idea
 
 NODE = "design_director"
 
@@ -24,10 +25,7 @@ def _format_context(state: ElloryState) -> str:
     ri = state.get("refined_idea") or {}
     parts = [
         "# Project",
-        f"**Title:** {ri.get('title', '(unknown)')}",
-        f"**Target audience:** {ri.get('target_audience', '(unknown)')}",
-        f"**Core problem:** {ri.get('core_problem', '(unknown)')}",
-        f"**Scope:** {ri.get('scope', '(unknown)')}",
+        *format_refined_idea(ri),
     ]
 
     decisions = state.get("decisions") or []
@@ -74,7 +72,7 @@ async def design_director_node(state: ElloryState) -> dict:
 
     try:
         model = get_chat_model(temperature=0.35).with_structured_output(DesignBrief)
-        brief: DesignBrief = await model.ainvoke(
+        brief: DesignBrief = await retry_on_transient(model.ainvoke)(
             [
                 SystemMessage(content=load_prompt("design_director.md")),
                 HumanMessage(content=_format_context(state)),

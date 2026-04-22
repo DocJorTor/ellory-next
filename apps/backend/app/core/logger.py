@@ -6,20 +6,24 @@ from pathlib import Path
 from loguru import logger
 from rich.traceback import install
 
+from app.core.settings import get_settings
+
 install(show_locals=True)  # Beautiful tracebacks
+
+_settings = get_settings()
+_LOG_LEVEL = _settings.log_level.upper()
+_LOG_DIR: Path = _settings.log_dir
+_LOG_DIR.mkdir(parents=True, exist_ok=True)
+_LOG_DIR.chmod(0o700)
 
 logger.remove()
 
 logger.add(
     sys.stdout,
-    level="DEBUG",
+    level=_LOG_LEVEL,
     format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan> | {message}",
     colorize=True,
 )
-
-
-_LOG_DIR = Path("/tmp/ellory-logs")
-_LOG_DIR.mkdir(exist_ok=True)
 
 
 def _jsonl_sink(message):
@@ -49,7 +53,7 @@ def _json_safe(value):
         return repr(value)
 
 
-logger.add(_jsonl_sink, level="DEBUG")
+logger.add(_jsonl_sink, level=_LOG_LEVEL)
 
 
 def log_node_start(node_name: str, thread_id: str, **extra):

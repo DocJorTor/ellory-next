@@ -233,6 +233,8 @@ async def agentic_builder_node(state: ElloryState) -> dict:
     ]
     system_prompt = load_prompt("builder.md")
     llm = get_builder_chat_model()
+    # Compile the ReAct agent once — llm/tools/prompt are identical across phases.
+    agent = create_react_agent(model=llm, tools=tools, prompt=system_prompt)
 
     build_log: list[dict] = []
     phases = plan["phases"]
@@ -242,7 +244,6 @@ async def agentic_builder_node(state: ElloryState) -> dict:
         logger.info(f"{NODE}: starting phase {idx}/{len(phases)} — {phase_name!r}")
         phase_started = time.monotonic()
 
-        agent = create_react_agent(model=llm, tools=tools, prompt=system_prompt)
         task = _phase_task(idx, len(phases), phase, state)
 
         try:

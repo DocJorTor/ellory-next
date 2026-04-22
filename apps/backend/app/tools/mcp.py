@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections import OrderedDict
@@ -49,6 +50,11 @@ class _LRU:
 _MISS = object()
 _TOOL_CACHE = _LRU(_CACHE_MAX)
 
+# In-flight deduplication: if two coroutines request the same cache key
+# simultaneously, only one makes the expensive tool call; the other awaits
+# the same Future. This prevents thundering-herd on cache misses.
+_IN_FLIGHT: dict[str, asyncio.Future[Any]] = {}
+
 
 def _cache_key(tool_name: str, args: Any) -> str:
     try:
@@ -64,6 +70,9 @@ def _wrap_with_cache(tool: BaseTool) -> BaseTool:
     Pydantic blocks attribute assignment on BaseTool instances, so we build a
     fresh tool whose coroutine calls the original's `ainvoke` and memoizes
     the result keyed on the tool name + input args.
+
+    Concurrent callers with the same key share a single in-flight Future —
+    only the first actually invokes the underlying tool.
     """
 
     async def cached_call(**kwargs: Any) -> Any:
@@ -71,9 +80,23 @@ def _wrap_with_cache(tool: BaseTool) -> BaseTool:
         hit = _TOOL_CACHE.get(key)
         if hit is not _MISS:
             return hit
-        result = await tool.ainvoke(kwargs)
-        _TOOL_CACHE.set(key, result)
-        return result
+
+        if key in _IN_FLIGHT:
+            return await asyncio.shield(_IN_FLIGHT[key])
+
+        loop = asyncio.get_event_loop()
+        future: asyncio.Future[Any] = loop.create_future()
+        _IN_FLIGHT[key] = future
+        try:
+            result = await tool.ainvoke(kwargs)
+            _TOOL_CACHE.set(key, result)
+            future.set_result(result)
+            return result
+        except Exception as exc:
+            future.set_exception(exc)
+            raise
+        finally:
+            _IN_FLIGHT.pop(key, None)
 
     return StructuredTool.from_function(
         coroutine=cached_call,

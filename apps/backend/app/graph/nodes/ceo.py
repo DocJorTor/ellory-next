@@ -2,7 +2,7 @@ import time
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.core.llm import get_chat_model
+from app.core.llm import get_chat_model, retry_on_transient
 from app.core.logger import log_node_end, log_node_start, logger
 from app.graph.prompts import load_prompt
 from app.graph.schemas import RefinedIdea
@@ -12,7 +12,8 @@ NODE = "ceo"
 
 
 def _load_prompt() -> str:
-    return load_prompt("ceo.md")
+    # CEO only refines raw ideas — ecosystem stack details are irrelevant here.
+    return load_prompt("ceo.md", include_stack_context=False)
 
 
 async def ceo_node(state: ElloryState) -> dict:
@@ -22,7 +23,7 @@ async def ceo_node(state: ElloryState) -> dict:
 
     try:
         model = get_chat_model().with_structured_output(RefinedIdea)
-        result: RefinedIdea = await model.ainvoke(
+        result: RefinedIdea = await retry_on_transient(model.ainvoke)(
             [
                 SystemMessage(content=_load_prompt()),
                 HumanMessage(content=state["raw_idea"]),

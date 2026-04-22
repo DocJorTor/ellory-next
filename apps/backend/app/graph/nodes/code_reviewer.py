@@ -13,7 +13,7 @@ from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.core.llm import get_chat_model
+from app.core.llm import get_chat_model, retry_on_transient
 from app.core.logger import log_node_end, log_node_start, logger
 from app.graph.prompts import load_prompt
 from app.graph.schemas import CodeReview
@@ -53,7 +53,7 @@ _KEY_FILE_GLOBS: tuple[str, ...] = (
     "lib/actions.ts",
 )
 
-_MAX_FILES_TO_READ = 18
+_MAX_FILES_TO_READ = 12
 _MAX_FILE_CHARS = 6000  # truncate individual files
 _MAX_TREE_ENTRIES = 200  # cap the tree listing
 _MAX_DIAGNOSTIC_CHARS = 6000  # cap tsc / lint / build output
@@ -268,9 +268,12 @@ async def code_reviewer_node(state: ElloryState) -> dict:
     workspace = Workspace(thread_id)
     workspace.ensure_exists()
 
-    tree = _walk_tree(workspace)
+    # Walk the tree and read key files off the event loop to avoid blocking it.
+    tree = await asyncio.to_thread(_walk_tree, workspace)
     key_paths = _pick_key_files(tree)
-    key_files: dict[str, str] = {p: _read_truncated(workspace, p) for p in key_paths}
+    key_files: dict[str, str] = await asyncio.to_thread(
+        lambda: {p: _read_truncated(workspace, p) for p in key_paths}
+    )
 
     logger.info(
         f"{NODE}: collected {len(tree)} files, reading {len(key_files)} key files; running diagnostics"
@@ -279,7 +282,7 @@ async def code_reviewer_node(state: ElloryState) -> dict:
 
     try:
         model = get_chat_model(temperature=0.2).with_structured_output(CodeReview)
-        review: CodeReview = await model.ainvoke(
+        review: CodeReview = await retry_on_transient(model.ainvoke)(
             [
                 SystemMessage(content=load_prompt("code_reviewer.md")),
                 HumanMessage(

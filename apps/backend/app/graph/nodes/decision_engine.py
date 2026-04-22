@@ -2,11 +2,12 @@ import time
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.core.llm import get_chat_model
+from app.core.llm import get_chat_model, retry_on_transient
 from app.core.logger import log_node_end, log_node_start, logger
 from app.graph.prompts import load_prompt
 from app.graph.schemas import Decision
 from app.graph.state import ElloryState
+from app.graph.utils import format_refined_idea
 
 NODE = "decision_engine"
 
@@ -19,10 +20,7 @@ def _format_context(state: ElloryState) -> str:
     ri = state.get("refined_idea") or {}
     parts = [
         "# Refined idea",
-        f"**Title:** {ri.get('title', '(unknown)')}",
-        f"**Target audience:** {ri.get('target_audience', '(unknown)')}",
-        f"**Core problem:** {ri.get('core_problem', '(unknown)')}",
-        f"**Scope:** {ri.get('scope', '(unknown)')}",
+        *format_refined_idea(ri),
     ]
 
     decisions = state.get("decisions") or []
@@ -49,7 +47,7 @@ async def decision_engine_node(state: ElloryState) -> dict:
 
     try:
         model = get_chat_model().with_structured_output(Decision)
-        result: Decision = await model.ainvoke(
+        result: Decision = await retry_on_transient(model.ainvoke)(
             [
                 SystemMessage(content=_load_prompt()),
                 HumanMessage(content=_format_context(state)),

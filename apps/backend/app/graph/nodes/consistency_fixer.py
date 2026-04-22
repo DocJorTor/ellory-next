@@ -162,6 +162,8 @@ async def consistency_fixer_node(state: ElloryState) -> dict:
     ]
     system_prompt = load_prompt("fixer.md")
     llm = get_builder_chat_model()
+    # Compile the ReAct agent once — reused across all fixer passes.
+    agent = create_react_agent(model=llm, tools=tools, prompt=system_prompt)
 
     passes: list[dict] = []
 
@@ -218,7 +220,6 @@ async def consistency_fixer_node(state: ElloryState) -> dict:
             f"lint exit={diag['lint']['exit_code']} — spawning subagent"
         )
 
-        agent = create_react_agent(model=llm, tools=tools, prompt=system_prompt)
         task = _format_task(pass_num, diag)
         pass_started = time.monotonic()
 

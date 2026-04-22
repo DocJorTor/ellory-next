@@ -1,5 +1,6 @@
 from langgraph.graph import END, START, StateGraph
 
+from app.core.settings import get_settings
 from app.graph.nodes.agentic_builder import agentic_builder_node
 from app.graph.nodes.architect import architect_node
 from app.graph.nodes.ceo import ceo_node
@@ -8,12 +9,12 @@ from app.graph.nodes.consistency_fixer import consistency_fixer_node
 from app.graph.nodes.critic import critic_node
 from app.graph.nodes.decision_engine import decision_engine_node
 from app.graph.nodes.design_director import design_director_node
+from app.graph.nodes.docs_writer import docs_writer_node
 from app.graph.nodes.planner import planner_node
 from app.graph.nodes.researcher import researcher_node
 from app.graph.nodes.stack_bootstrapper import stack_bootstrapper_node
 from app.graph.state import ElloryState
 
-MAX_DECISIONS = 3
 MAX_ARCH_REVISIONS = 3
 
 
@@ -21,7 +22,8 @@ def _route_after_decision(state: ElloryState) -> str:
     if state.get("errors"):
         return END
     decisions = state.get("decisions") or []
-    return "decision_engine" if len(decisions) < MAX_DECISIONS else "researcher"
+    max_decisions = get_settings().max_decisions
+    return "decision_engine" if len(decisions) < max_decisions else "researcher"
 
 
 def _route_after_critic(state: ElloryState) -> str:
@@ -44,10 +46,13 @@ def _route_after_bootstrap(state: ElloryState) -> str:
 
 
 def _route_after_builder(state: ElloryState) -> str:
+    """Always proceed to consistency_fixer unless there are explicit errors.
+
+    Previously this returned END when all phases had a non-'completed' status,
+    which skipped the Consistency Fixer and Code Reviewer entirely. The fixer
+    can clean up partial builds, so we only skip the pipeline on hard errors.
+    """
     if state.get("errors"):
-        return END
-    build_log = state.get("build_log") or []
-    if build_log and all(e.get("status") != "completed" for e in build_log):
         return END
     return "consistency_fixer"
 
@@ -59,6 +64,7 @@ def _route_after_fixer(state: ElloryState) -> str:
 
 
 def build_graph(checkpointer=None):
+    settings = get_settings()
     graph = StateGraph(ElloryState)
     graph.add_node("ceo", ceo_node)
     graph.add_node("decision_engine", decision_engine_node)
@@ -71,6 +77,7 @@ def build_graph(checkpointer=None):
     graph.add_node("agentic_builder", agentic_builder_node)
     graph.add_node("consistency_fixer", consistency_fixer_node)
     graph.add_node("code_reviewer", code_reviewer_node)
+    graph.add_node("docs_writer", docs_writer_node)
 
     graph.add_edge(START, "ceo")
     graph.add_edge("ceo", "decision_engine")
@@ -103,6 +110,11 @@ def build_graph(checkpointer=None):
         _route_after_fixer,
         {"code_reviewer": "code_reviewer", END: END},
     )
-    graph.add_edge("code_reviewer", END)
+    graph.add_edge("code_reviewer", "docs_writer")
+    graph.add_edge("docs_writer", END)
 
-    return graph.compile(checkpointer=checkpointer)
+    # Optional human-in-the-loop pause before bootstrapping (set
+    # ENABLE_ARCHITECT_INTERRUPT=true in .env to allow reviewing the plan before
+    # pnpm runs).
+    interrupt_before = ["stack_bootstrapper"] if settings.enable_architect_interrupt else []
+    return graph.compile(checkpointer=checkpointer, interrupt_before=interrupt_before)

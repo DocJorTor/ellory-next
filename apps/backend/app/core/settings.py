@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +14,7 @@ class Settings(BaseSettings):
 
     ellory_env: str = "dev"
     log_level: str = "INFO"
+    log_dir: Path = Path("/tmp/ellory-logs")
 
     async_database_url: str = Field(
         default="postgresql+psycopg://postgres:password@localhost:5432/ellory_v2"
@@ -34,6 +35,17 @@ class Settings(BaseSettings):
 
     workspace_root: Path = Path("./.ellory-workspaces")
     cors_origins: str = "http://localhost:3000"
+
+    # Graph settings
+    max_decisions: int = 3
+    enable_architect_interrupt: bool = False
+    generate_timeout_s: float = 600.0  # 10 minutes; non-streaming endpoint only
+
+    @model_validator(mode="after")
+    def _resolve_paths(self) -> "Settings":
+        self.workspace_root = self.workspace_root.resolve()
+        self.workspace_root.mkdir(parents=True, exist_ok=True)
+        return self
 
     @property
     def cors_origins_list(self) -> list[str]:

@@ -55,7 +55,7 @@ class _RunShellInput(BaseModel):
 
 
 def _scrubbed_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Keep only what subprocesses actually need. No HOME, no USER, no secrets."""
+    """Keep only what subprocesses actually need."""
     parent = os.environ
     env: dict[str, str] = {
         "PATH": parent.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
@@ -64,6 +64,12 @@ def _scrubbed_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "NO_COLOR": "1",
         "npm_config_yes": "true",
     }
+    # HOME is required by pnpm to locate its global content-addressable store.
+    if "HOME" in parent:
+        env["HOME"] = parent["HOME"]
+    # PNPM_HOME overrides the default store path; preserve it if set.
+    if "PNPM_HOME" in parent:
+        env["PNPM_HOME"] = parent["PNPM_HOME"]
     # Preserve language + locale so tools don't misbehave on unicode.
     for k in ("LANG", "LC_ALL"):
         if k in parent:

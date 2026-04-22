@@ -8,7 +8,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
 
-from app.core.llm import get_chat_model
+from app.core.llm import get_chat_model, retry_on_transient
 from app.core.logger import log_node_end, log_node_start, logger
 from app.graph.prompts import load_prompt
 from app.graph.schemas import ResearchQuery, ResearchQueryPlan
@@ -18,7 +18,7 @@ from app.tools.mcp import get_context7_tools
 NODE = "researcher"
 
 _PER_QUERY_TIMEOUT_S = 30
-_MAX_DOCS_LEN = 4000  # cap per library in state — keeps checkpoints small
+_MAX_DOCS_LEN = 2000  # cap per library in state — keeps checkpoints small
 
 
 def _find_tool(tools: list[BaseTool], *names: str) -> BaseTool | None:
@@ -144,9 +144,11 @@ async def researcher_node(state: ElloryState) -> dict:
     # Step 1: LLM picks which queries to run.
     try:
         planner = get_chat_model(temperature=0.2).with_structured_output(ResearchQueryPlan)
-        plan: ResearchQueryPlan = await planner.ainvoke(
+        plan: ResearchQueryPlan = await retry_on_transient(planner.ainvoke)(
             [
-                SystemMessage(content=load_prompt("researcher.md")),
+                # Researcher picks Context7 query strings — stack ecosystem details
+                # from stack_context.md are not relevant to query selection.
+                SystemMessage(content=load_prompt("researcher.md", include_stack_context=False)),
                 HumanMessage(content=_format_plan_context(state)),
             ]
         )

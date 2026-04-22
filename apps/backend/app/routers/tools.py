@@ -6,6 +6,7 @@ the full LangGraph pipeline.
 """
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -22,6 +23,15 @@ def _find_tool(tools: list, *names: str):
         if t.name in names:
             return t
     return None
+
+
+def _validate_project_id(project_id: str) -> str:
+    """Raise 400 if project_id is not a valid UUID string."""
+    try:
+        uuid.UUID(project_id)
+    except ValueError:
+        raise HTTPException(400, f"Invalid project_id: {project_id!r} — must be a UUID")
+    return project_id
 
 
 @router.get("/context7/status")
@@ -75,6 +85,7 @@ async def context7_docs(
 
 @router.post("/workspace/{project_id}/shell")
 async def workspace_shell(project_id: str, body: dict) -> dict:
+    _validate_project_id(project_id)
     cmd = body.get("cmd")
     if not isinstance(cmd, list) or not all(isinstance(c, str) for c in cmd):
         raise HTTPException(400, "body must be {cmd: list[str], timeout_s?: int}")
@@ -90,11 +101,13 @@ async def workspace_shell(project_id: str, body: dict) -> dict:
 
 @router.get("/workspace/{project_id}/ls")
 async def workspace_ls(project_id: str, path: str = Query(".")) -> dict:
+    _validate_project_id(project_id)
     ws = Workspace(project_id)
     ws.ensure_exists()
     tools = fs_tools_for(ws)
     list_tool = _find_tool(tools, "list_dir")
-    assert list_tool is not None
+    if list_tool is None:
+        raise HTTPException(503, "list_dir tool unavailable")
     try:
         entries = await list_tool.ainvoke({"path": path})
     except WorkspacePathError as exc:
