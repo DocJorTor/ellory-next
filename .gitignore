@@ -36,3 +36,19 @@ yarn-error.log*
 # Misc
 .DS_Store
 *.pem
+
+# IDE
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.ruff_cache/
+.pytest_cache/
+
+# Ellory workspaces (generated projects live on disk — source of truth)
+.ellory-workspaces/
+apps/backend/.ellory-workspaces/

@@ -1,0 +1,40 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    ellory_env: str = "dev"
+    log_level: str = "INFO"
+
+    async_database_url: str = Field(
+        default="postgresql+psycopg://postgres:password@localhost:5432/ellory_v2"
+    )
+    sync_database_url: str = Field(
+        default="postgresql+psycopg://postgres:password@localhost:5432/ellory_v2"
+    )
+
+    llm_model: str = "openai/gpt-4o-mini"
+    openai_api_key: str | None = None
+    anthropic_api_key: str | None = None
+    context7_api_key: str | None = None
+
+    workspace_root: Path = Path("./.ellory-workspaces")
+    cors_origins: str = "http://localhost:3000"
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

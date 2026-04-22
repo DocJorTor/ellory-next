@@ -1,102 +1,236 @@
-import Image, { type ImageProps } from "next/image";
-import { Button } from "@repo/ui/button";
-import styles from "./page.module.css";
+"use client";
 
-type Props = Omit<ImageProps, "src"> & {
-  srcLight: string;
-  srcDark: string;
+import { useRef, useState } from "react";
+import { streamGenerate } from "@/lib/sse";
+import type { RefinedIdea } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+
+type NodeState = "pending" | "running" | "done" | "failed";
+
+type TimelineNode = {
+  name: string;
+  state: NodeState;
+  startedAt: number;
+  finishedAt?: number;
 };
 
-const ThemeImage = (props: Props) => {
-  const { srcLight, srcDark, ...rest } = props;
-
-  return (
-    <>
-      <Image {...rest} src={srcLight} className="imgLight" />
-      <Image {...rest} src={srcDark} className="imgDark" />
-    </>
-  );
-};
+const PIPELINE_NODES: string[] = ["ceo"];
 
 export default function Home() {
-  return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <ThemeImage
-          className={styles.logo}
-          srcLight="turborepo-dark.svg"
-          srcDark="turborepo-light.svg"
-          alt="Turborepo logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol>
-          <li>
-            Get started by editing <code>apps/web/app/page.tsx</code>
-          </li>
-          <li>Save and see your changes instantly.</li>
-        </ol>
+  const [idea, setIdea] = useState("");
+  const [streaming, setStreaming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [refined, setRefined] = useState<RefinedIdea | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [timeline, setTimeline] = useState<TimelineNode[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
 
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new/clone?demo-description=Learn+to+implement+a+monorepo+with+a+two+Next.js+sites+that+has+installed+three+local+packages.&demo-image=%2F%2Fimages.ctfassets.net%2Fe5382hct74si%2F4K8ZISWAzJ8X1504ca0zmC%2F0b21a1c6246add355e55816278ef54bc%2FBasic.png&demo-title=Monorepo+with+Turborepo&demo-url=https%3A%2F%2Fexamples-basic-web.vercel.sh%2F&from=templates&project-name=Monorepo+with+Turborepo&repository-name=monorepo-turborepo&repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fturborepo%2Ftree%2Fmain%2Fexamples%2Fbasic&root-directory=apps%2Fdocs&skippable-integrations=1&teamSlug=vercel&utm_source=create-turbo"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
+  function markNode(name: string, state: NodeState) {
+    setTimeline((prev) => {
+      const existing = prev.find((t) => t.name === name);
+      const now = performance.now();
+      if (existing) {
+        return prev.map((t) =>
+          t.name === name
+            ? { ...t, state, finishedAt: state === "running" ? t.finishedAt : now }
+            : t,
+        );
+      }
+      return [...prev, { name, state, startedAt: now, finishedAt: state === "running" ? undefined : now }];
+    });
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setRefined(null);
+    setProjectId(null);
+    setTimeline(
+      PIPELINE_NODES.map((n) => ({
+        name: n,
+        state: "pending" as NodeState,
+        startedAt: 0,
+      })),
+    );
+    setStreaming(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      for await (const ev of streamGenerate(idea, controller.signal)) {
+        const payload = JSON.parse(ev.data) as Record<string, unknown>;
+        switch (ev.event) {
+          case "project": {
+            setProjectId(payload.project_id as string);
+            PIPELINE_NODES.forEach((n) => markNode(n, "running"));
+            break;
+          }
+          case "node_update": {
+            const node = payload.node as string;
+            const updates = payload.updates as Record<string, unknown>;
+            markNode(node, "done");
+            if (updates.refined_idea) {
+              setRefined(updates.refined_idea as RefinedIdea);
+            }
+            break;
+          }
+          case "done": {
+            const r = payload.refined_idea as RefinedIdea | undefined;
+            if (r) setRefined(r);
+            break;
+          }
+          case "error": {
+            const msg = (payload.error as string) ?? "unknown error";
+            setError(msg);
+            PIPELINE_NODES.forEach((n) => markNode(n, "failed"));
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unknown error");
+    } finally {
+      setStreaming(false);
+      abortRef.current = null;
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-background text-foreground">
+      <div className="mx-auto max-w-3xl px-6 py-16 space-y-10">
+        <header className="space-y-2">
+          <h1 className="text-4xl font-bold tracking-tight">Ellory</h1>
+          <p className="text-muted-foreground">
+            Submit a product idea. The CEO will refine it.
+          </p>
+        </header>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="idea">Your idea</Label>
+            <Textarea
+              id="idea"
+              value={idea}
+              onChange={(e) => setIdea(e.target.value)}
+              placeholder="e.g. An app that helps roommates split bills fairly, including recurring utilities and one-off shared purchases."
+              rows={6}
+              minLength={10}
+              required
+              disabled={streaming}
             />
-            Deploy now
-          </a>
-          <a
-            href="https://turborepo.dev/docs?utm_source"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={styles.secondary}
+          </div>
+          <Button
+            type="submit"
+            disabled={streaming || idea.length < 10}
+            suppressHydrationWarning
           >
-            Read our docs
-          </a>
-        </div>
-        <Button appName="web" className={styles.secondary}>
-          Open alert
-        </Button>
-      </main>
-      <footer className={styles.footer}>
-        <a
-          href="https://vercel.com/templates?search=turborepo&utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          href="https://turborepo.dev?utm_source=create-turbo"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to turborepo.dev →
-        </a>
-      </footer>
-    </div>
+            {streaming ? "Streaming…" : "Refine idea"}
+          </Button>
+        </form>
+
+        {timeline.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm">Pipeline</CardTitle>
+              {projectId && (
+                <CardDescription className="font-mono text-xs">
+                  project {projectId.slice(0, 8)}
+                </CardDescription>
+              )}
+            </CardHeader>
+            <CardContent>
+              <ul className="space-y-2">
+                {timeline.map((t) => (
+                  <li
+                    key={t.name}
+                    className="flex items-center justify-between text-sm"
+                  >
+                    <span className="font-mono">{t.name}</span>
+                    <StateBadge state={t.state} />
+                  </li>
+                ))}
+              </ul>
+            </CardContent>
+          </Card>
+        )}
+
+        {error && (
+          <Card className="border-destructive">
+            <CardHeader>
+              <CardTitle className="text-destructive">Error</CardTitle>
+            </CardHeader>
+            <CardContent className="text-sm">{error}</CardContent>
+          </Card>
+        )}
+
+        {refined && (
+          <Card>
+            <CardHeader>
+              <CardTitle>{refined.title}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-6 text-sm">
+              <section className="space-y-1">
+                <h3 className="font-semibold">Target audience</h3>
+                <p className="text-muted-foreground">{refined.target_audience}</p>
+              </section>
+              <section className="space-y-1">
+                <h3 className="font-semibold">Core problem</h3>
+                <p className="text-muted-foreground">{refined.core_problem}</p>
+              </section>
+              <section className="space-y-1">
+                <h3 className="font-semibold">Scope</h3>
+                <p className="text-muted-foreground">{refined.scope}</p>
+              </section>
+              <section className="space-y-1">
+                <h3 className="font-semibold">Key risks</h3>
+                <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
+                  {refined.key_risks.map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              </section>
+              <section className="space-y-1">
+                <h3 className="font-semibold">Improvements</h3>
+                <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
+                  {refined.improvements.map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              </section>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </main>
+  );
+}
+
+function StateBadge({ state }: { state: NodeState }) {
+  const styles: Record<NodeState, string> = {
+    pending: "bg-muted text-muted-foreground",
+    running: "bg-primary/20 text-primary animate-pulse",
+    done: "bg-green-500/20 text-green-700 dark:text-green-400",
+    failed: "bg-destructive/20 text-destructive",
+  };
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
+        styles[state],
+      )}
+    >
+      {state}
+    </span>
   );
 }
