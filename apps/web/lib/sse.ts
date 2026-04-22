@@ -25,8 +25,15 @@ export async function* streamGenerate(
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      if (done) {
+        if (buffer.trim()) {
+          const ev = parseBlock(buffer);
+          if (ev) yield ev;
+        }
+        break;
+      }
+      // Normalize CRLF → LF so a single `\n\n` separator check suffices.
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
       let idx: number;
       while ((idx = buffer.indexOf("\n\n")) !== -1) {

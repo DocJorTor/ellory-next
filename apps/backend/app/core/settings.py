@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     )
 
     llm_model: str = "openai/gpt-4o-mini"
+    # Builder does multi-turn tool conversations; reasoning models (e.g. xAI's
+    # grok-4-*-reasoning-*) require /v1/responses instead of /v1/chat/completions
+    # for tool results, which LiteLLM's default path doesn't use. Override the
+    # Builder's model here with a non-reasoning variant when needed.
+    builder_llm_model: str | None = None
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
     context7_api_key: str | None = None

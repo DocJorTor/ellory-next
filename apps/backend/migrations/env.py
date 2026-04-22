@@ -17,6 +17,23 @@ config.set_main_option("sqlalchemy.url", get_settings().sync_database_url)
 
 target_metadata = Base.metadata
 
+# LangGraph checkpoint tables are managed by langgraph-checkpoint-postgres itself.
+# Exclude them from autogenerate so Alembic doesn't try to drop them.
+_EXCLUDED_TABLES = {
+    "checkpoints",
+    "checkpoint_blobs",
+    "checkpoint_writes",
+    "checkpoint_migrations",
+}
+
+
+def _include_object(obj, name, type_, reflected, compare_to):
+    if type_ == "table" and name in _EXCLUDED_TABLES:
+        return False
+    if type_ == "index" and obj.table is not None and obj.table.name in _EXCLUDED_TABLES:
+        return False
+    return True
+
 
 def run_migrations_offline() -> None:
     url = config.get_main_option("sqlalchemy.url")
@@ -25,6 +42,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_object=_include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -37,7 +55,11 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            include_object=_include_object,
+        )
         with context.begin_transaction():
             context.run_migrations()
 

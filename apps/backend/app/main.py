@@ -10,6 +10,8 @@ from app.core.logger import logger
 from app.core.settings import get_settings
 from app.graph.builder import build_graph
 from app.routers import generate as generate_router
+from app.routers import tools as tools_router
+from app.tools.mcp import lifespan_mcp
 
 
 @asynccontextmanager
@@ -21,10 +23,14 @@ async def lifespan(app: FastAPI):
         await conn.execute(text("SELECT 1"))
     logger.info("Database connection verified")
 
-    async with lifespan_checkpointer() as saver:
+    async with lifespan_checkpointer() as saver, lifespan_mcp() as mcp:
         app.state.checkpointer = saver
         app.state.graph = build_graph(checkpointer=saver)
-        logger.info("Checkpointer ready; graph compiled")
+        app.state.mcp = mcp
+        app.state.context7_tools = mcp.context7
+        logger.info(
+            f"Checkpointer ready; graph compiled; MCP context7 tools: {len(mcp.context7)}"
+        )
         yield
 
     logger.info("Shutting down Ellory backend")
@@ -62,6 +68,7 @@ def create_app() -> FastAPI:
         return {"status": "ready"}
 
     app.include_router(generate_router.router)
+    app.include_router(tools_router.router)
 
     return app
 

@@ -1,19 +1,18 @@
 import time
-from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.core.llm import get_chat_model
 from app.core.logger import log_node_end, log_node_start, logger
+from app.graph.prompts import load_prompt
 from app.graph.schemas import RefinedIdea
 from app.graph.state import ElloryState
 
 NODE = "ceo"
-_PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "ceo.md"
 
 
 def _load_prompt() -> str:
-    return _PROMPT_PATH.read_text(encoding="utf-8")
+    return load_prompt("ceo.md")
 
 
 async def ceo_node(state: ElloryState) -> dict:
