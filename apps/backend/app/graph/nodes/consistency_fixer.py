@@ -36,6 +36,7 @@ _MAX_DIAGNOSTIC_CHARS = 8000  # cap tsc/lint output fed to the agent
 
 _TYPECHECK_CMD = ["npx", "tsc", "--noEmit"]
 _LINT_CMD = ["pnpm", "lint"]
+_TEST_CMD = ["pnpm", "test"]
 
 
 def _truncate(s: str, n: int = _MAX_DIAGNOSTIC_CHARS) -> str:
@@ -106,11 +107,14 @@ def _summarize(msgs) -> dict[str, Any]:
 async def _diagnose(workspace: Workspace) -> dict[str, Any]:
     typecheck = await run_shell(_TYPECHECK_CMD, workspace, timeout_s=180)
     lint = await run_shell(_LINT_CMD, workspace, timeout_s=120)
+    tests = await run_shell(_TEST_CMD, workspace, timeout_s=120)
     return {
         "typecheck": typecheck,
         "lint": lint,
+        "tests": tests,
         "typecheck_passing": typecheck["exit_code"] == 0,
         "lint_passing": lint["exit_code"] == 0,
+        "tests_passing": tests["exit_code"] == 0,
     }
 
 
@@ -140,9 +144,22 @@ def _format_task(pass_num: int, diag: dict[str, Any]) -> str:
     parts.append("```")
 
     parts.append("")
+    parts.append("## `pnpm test` output")
+    parts.append(f"exit={diag['tests']['exit_code']}")
+    combined_t = (
+        (diag["tests"].get("stdout") or "")
+        + (("\n" + diag["tests"]["stderr"]) if diag["tests"].get("stderr") else "")
+    )
+    parts.append("```")
+    parts.append(_truncate(combined_t.strip() or "(no output)"))
+    parts.append("```")
+
+    parts.append("")
     parts.append(
         "Fix only the errors above. Minimum edits. No suppression. "
-        "Run `npx tsc --noEmit` once at the end to self-check, then stop."
+        "IMPORTANT: NEVER modify test files (`*.test.ts` / `__tests__/` files). "
+        "Tests are the specification — fix the implementation to satisfy them. "
+        "Run `npx tsc --noEmit` and `pnpm test` once at the end to self-check, then stop."
     )
     return "\n".join(parts)
 
@@ -180,8 +197,10 @@ async def consistency_fixer_node(state: ElloryState) -> dict:
                     "duration_s": round(time.monotonic() - diag_start, 2),
                     "typecheck_passing": False,
                     "lint_passing": False,
+                    "tests_passing": False,
                     "typecheck_exit": -1,
                     "lint_exit": -1,
+                    "tests_exit": -1,
                     "error": f"{type(exc).__name__}: {exc}",
                     "message_count": 0,
                     "tool_counts": {},
@@ -194,8 +213,9 @@ async def consistency_fixer_node(state: ElloryState) -> dict:
 
         typecheck_passing = diag["typecheck_passing"]
         lint_passing = diag["lint_passing"]
+        tests_passing = diag["tests_passing"]
 
-        if typecheck_passing and lint_passing:
+        if typecheck_passing and lint_passing and tests_passing:
             passes.append(
                 {
                     "pass": pass_num,
@@ -203,13 +223,15 @@ async def consistency_fixer_node(state: ElloryState) -> dict:
                     "duration_s": round(time.monotonic() - diag_start, 2),
                     "typecheck_passing": True,
                     "lint_passing": True,
+                    "tests_passing": True,
                     "typecheck_exit": 0,
                     "lint_exit": 0,
+                    "tests_exit": 0,
                     "message_count": 0,
                     "tool_counts": {},
                     "files_written": [],
                     "shell_runs": [],
-                    "final_summary": "Typecheck + lint clean; no fixes needed.",
+                    "final_summary": "Typecheck + lint + tests clean; no fixes needed.",
                 }
             )
             logger.info(f"{NODE}: pass {pass_num} clean — exiting")
@@ -217,7 +239,8 @@ async def consistency_fixer_node(state: ElloryState) -> dict:
 
         logger.info(
             f"{NODE}: pass {pass_num} — typecheck exit={diag['typecheck']['exit_code']}, "
-            f"lint exit={diag['lint']['exit_code']} — spawning subagent"
+            f"lint exit={diag['lint']['exit_code']}, "
+            f"tests exit={diag['tests']['exit_code']} — spawning subagent"
         )
 
         task = _format_task(pass_num, diag)
@@ -237,8 +260,10 @@ async def consistency_fixer_node(state: ElloryState) -> dict:
                     "duration_s": round(time.monotonic() - pass_started, 2),
                     "typecheck_passing": typecheck_passing,
                     "lint_passing": lint_passing,
+                    "tests_passing": tests_passing,
                     "typecheck_exit": diag["typecheck"]["exit_code"],
                     "lint_exit": diag["lint"]["exit_code"],
+                    "tests_exit": diag["tests"]["exit_code"],
                     "error": f"{type(exc).__name__}: {exc}",
                     "message_count": 0,
                     "tool_counts": {},
@@ -257,8 +282,10 @@ async def consistency_fixer_node(state: ElloryState) -> dict:
                 "duration_s": round(time.monotonic() - pass_started, 2),
                 "typecheck_passing": typecheck_passing,
                 "lint_passing": lint_passing,
+                "tests_passing": tests_passing,
                 "typecheck_exit": diag["typecheck"]["exit_code"],
                 "lint_exit": diag["lint"]["exit_code"],
+                "tests_exit": diag["tests"]["exit_code"],
                 **summary,
             }
         )
@@ -272,15 +299,22 @@ async def consistency_fixer_node(state: ElloryState) -> dict:
     if passes and passes[-1]["status"] == "fixed":
         try:
             final_diag = await _diagnose(workspace)
+            all_passing = (
+                final_diag["typecheck_passing"]
+                and final_diag["lint_passing"]
+                and final_diag["tests_passing"]
+            )
             passes.append(
                 {
                     "pass": len(passes) + 1,
-                    "status": "clean" if (final_diag["typecheck_passing"] and final_diag["lint_passing"]) else "remaining",
+                    "status": "clean" if all_passing else "remaining",
                     "duration_s": 0.0,
                     "typecheck_passing": final_diag["typecheck_passing"],
                     "lint_passing": final_diag["lint_passing"],
+                    "tests_passing": final_diag["tests_passing"],
                     "typecheck_exit": final_diag["typecheck"]["exit_code"],
                     "lint_exit": final_diag["lint"]["exit_code"],
+                    "tests_exit": final_diag["tests"]["exit_code"],
                     "message_count": 0,
                     "tool_counts": {},
                     "files_written": [],
@@ -297,10 +331,16 @@ async def consistency_fixer_node(state: ElloryState) -> dict:
                             "stdout_preview": (final_diag["lint"].get("stdout") or "")[:_MAX_TOOL_OUT],
                             "stderr_preview": (final_diag["lint"].get("stderr") or "")[:_MAX_TOOL_OUT],
                         },
+                        {
+                            "cmd": _TEST_CMD,
+                            "exit_code": final_diag["tests"]["exit_code"],
+                            "stdout_preview": (final_diag["tests"].get("stdout") or "")[:_MAX_TOOL_OUT],
+                            "stderr_preview": (final_diag["tests"].get("stderr") or "")[:_MAX_TOOL_OUT],
+                        },
                     ],
                     "final_summary": (
-                        "All checks passing."
-                        if (final_diag["typecheck_passing"] and final_diag["lint_passing"])
+                        "All checks passing (typecheck + lint + tests)."
+                        if all_passing
                         else f"Errors remain after {MAX_FIXER_PASSES} passes — hand off to Code Reviewer."
                     ),
                 }

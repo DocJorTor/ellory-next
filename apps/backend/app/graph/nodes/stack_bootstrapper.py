@@ -7,6 +7,7 @@ captured in state.bootstrap_log for the Agentic Builder to inspect.
 """
 from __future__ import annotations
 
+import json
 import time
 from typing import Any
 
@@ -162,7 +163,70 @@ export default nextConfig;
             log.append(_err_entry("shadcn_components", add_cmd, exc))
             logger.warning(f"stack_bootstrapper.shadcn_components: {exc} (non-fatal)")
 
-    # 4. Quick inventory — prove the scaffold landed on disk.
+    # 4. Install Vitest for TDD unit tests.
+    vitest_cmd = ["pnpm", "add", "-D", "vitest"]
+    try:
+        result = await run_shell(vitest_cmd, workspace, timeout_s=120)
+        log.append(_entry("vitest_install", result))
+        if result["exit_code"] != 0:
+            logger.warning(
+                f"stack_bootstrapper: vitest install exit {result['exit_code']} (non-fatal)"
+            )
+    except (ShellToolError, Exception) as exc:
+        log.append(_err_entry("vitest_install", vitest_cmd, exc))
+        logger.warning(f"stack_bootstrapper.vitest: {exc} (non-fatal)")
+
+    # 4b. Write vitest.config.ts — node environment for pure-function unit tests.
+    vitest_config_content = """\
+import { defineConfig } from 'vitest/config'
+import path from 'path'
+
+export default defineConfig({
+  test: {
+    environment: 'node',
+    globals: true,
+    include: ['**/__tests__/**/*.test.ts', '**/*.test.ts'],
+    exclude: ['node_modules', '.next'],
+  },
+  resolve: {
+    alias: {
+      '@': path.resolve(__dirname, '.'),
+    },
+  },
+})
+"""
+    try:
+        (workspace.root / "vitest.config.ts").write_text(vitest_config_content, encoding="utf-8")
+        log.append({
+            "step": "vitest_config",
+            "cmd": ["write", "vitest.config.ts"],
+            "exit_code": 0,
+            "stdout": "Vitest config written",
+            "stderr": "",
+        })
+    except Exception as exc:
+        log.append(_err_entry("vitest_config", ["write", "vitest.config.ts"], exc))
+        logger.warning(f"stack_bootstrapper.vitest_config: {exc} (non-fatal)")
+
+    # 4c. Add test scripts to package.json.
+    pkg_path = workspace.root / "package.json"
+    try:
+        pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+        pkg.setdefault("scripts", {})["test"] = "vitest run"
+        pkg["scripts"]["test:watch"] = "vitest"
+        pkg_path.write_text(json.dumps(pkg, indent=2) + "\n", encoding="utf-8")
+        log.append({
+            "step": "add_test_scripts",
+            "cmd": ["patch", "package.json"],
+            "exit_code": 0,
+            "stdout": "Added scripts.test and scripts.test:watch",
+            "stderr": "",
+        })
+    except Exception as exc:
+        log.append(_err_entry("add_test_scripts", ["patch", "package.json"], exc))
+        logger.warning(f"stack_bootstrapper.add_test_scripts: {exc} (non-fatal)")
+
+    # 5. Quick inventory — prove the scaffold landed on disk.
     for cmd in (["ls", "-la"], ["cat", "package.json"]):
         try:
             result = await run_shell(cmd, workspace, timeout_s=30)

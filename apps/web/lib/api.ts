@@ -146,8 +146,10 @@ export type FixerPass = {
   duration_s: number;
   typecheck_passing: boolean;
   lint_passing: boolean;
+  tests_passing: boolean;
   typecheck_exit: number;
   lint_exit: number;
+  tests_exit: number;
   message_count: number;
   tool_counts: Record<string, number>;
   files_written: string[];
@@ -159,6 +161,17 @@ export type FixerPass = {
   }>;
   final_summary: string;
   error?: string;
+};
+
+export type TestLogEntry = {
+  type: "mvp_tests" | "feature_tests";
+  status: "completed" | "error";
+  duration_s: number;
+  files_written: string[];
+  final_summary: string;
+  feature?: string;
+  message_count?: number;
+  tool_counts?: Record<string, number>;
 };
 
 export type ColorToken = {

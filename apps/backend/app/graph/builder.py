@@ -11,11 +11,13 @@ from app.graph.nodes.decision_engine import decision_engine_node
 from app.graph.nodes.design_director import design_director_node
 from app.graph.nodes.docs_writer import docs_writer_node
 from app.graph.nodes.feature_builder import feature_builder_node
+from app.graph.nodes.feature_test_writer import feature_test_writer_node
 from app.graph.nodes.planner import planner_node
 from app.graph.nodes.product_manager import product_manager_node
 from app.graph.nodes.researcher import researcher_node
 from app.graph.nodes.stack_bootstrapper import stack_bootstrapper_node
 from app.graph.nodes.stack_researcher import stack_researcher_node
+from app.graph.nodes.test_writer import test_writer_node
 from app.graph.state import ElloryState
 
 MAX_ARCH_REVISIONS = 3
@@ -45,6 +47,12 @@ def _route_after_critic(state: ElloryState) -> str:
 def _route_after_bootstrap(state: ElloryState) -> str:
     if state.get("errors"):
         return END
+    return "test_writer"
+
+
+def _route_after_test_writer(state: ElloryState) -> str:
+    if state.get("errors"):
+        return END
     return "agentic_builder"
 
 
@@ -68,7 +76,7 @@ def _route_after_pm(state: ElloryState) -> str:
     if state.get("errors"):
         return END
     if state.get("current_feature"):
-        return "feature_builder"
+        return "feature_test_writer"
     return END
 
 
@@ -86,6 +94,10 @@ def build_graph(checkpointer=None):
     graph.add_node("design_director", design_director_node)
     graph.add_node("stack_bootstrapper", stack_bootstrapper_node)
     graph.add_node("stack_researcher", stack_researcher_node)
+
+    # --- TDD nodes ---
+    graph.add_node("test_writer", test_writer_node)
+    graph.add_node("feature_test_writer", feature_test_writer_node)
 
     # --- Build nodes ---
     graph.add_node("agentic_builder", agentic_builder_node)
@@ -120,6 +132,12 @@ def build_graph(checkpointer=None):
     graph.add_conditional_edges(
         "stack_bootstrapper",
         _route_after_bootstrap,
+        {"test_writer": "test_writer", END: END},
+    )
+    # test_writer → agentic_builder (tests written, now implement to make them pass)
+    graph.add_conditional_edges(
+        "test_writer",
+        _route_after_test_writer,
         {"agentic_builder": "agentic_builder", END: END},
     )
     graph.add_conditional_edges(
@@ -141,8 +159,10 @@ def build_graph(checkpointer=None):
     graph.add_conditional_edges(
         "product_manager",
         _route_after_pm,
-        {"feature_builder": "feature_builder", END: END},
+        {"feature_test_writer": "feature_test_writer", END: END},
     )
+    # feature_test_writer → feature_builder (tests written, now implement)
+    graph.add_edge("feature_test_writer", "feature_builder")
     # feature_builder → consistency_fixer → (mvp_complete=True) → product_manager
     graph.add_edge("feature_builder", "consistency_fixer")
 

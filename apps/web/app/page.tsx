@@ -17,10 +17,12 @@ import type {
   RefinedIdea,
   ResearchNote,
   SetupDocs,
+  TestLogEntry,
   UpgradeFeature,
   UpgradeHistoryEntry,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
@@ -53,6 +55,7 @@ function baseTimeline(): TimelineRow[] {
     { id: "stack_researcher", label: "Stack Researcher", state: "pending" },
     { id: "design_director", label: "Design Director", state: "pending" },
     { id: "stack_bootstrapper", label: "Stack Bootstrapper", state: "pending" },
+    { id: "test_writer", label: "Test Writer", state: "pending" },
     { id: "agentic_builder", label: "Agentic Builder", state: "pending" },
     { id: "consistency_fixer", label: "Consistency Fixer", state: "pending" },
     { id: "code_reviewer", label: "Code Reviewer", state: "pending" },
@@ -76,10 +79,13 @@ export default function Home() {
   const [fixerPasses, setFixerPasses] = useState<FixerPass[]>([]);
   const [codeReviews, setCodeReviews] = useState<CodeReviewEntry[]>([]);
   const [setupDocs, setSetupDocs] = useState<SetupDocs | null>(null);
+  const [testLog, setTestLog] = useState<TestLogEntry[]>([]);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<TimelineRow[]>(baseTimeline());
   const [checkpoint, setCheckpoint] = useState<CheckpointPayload | null>(null);
   const [upgradeHistory, setUpgradeHistory] = useState<UpgradeHistoryEntry[]>([]);
+  const [customName, setCustomName] = useState("");
+  const [customDesc, setCustomDesc] = useState("");
   const abortRef = useRef<AbortController | null>(null);
 
   function setRow(id: string, state: NodeState) {
@@ -114,7 +120,7 @@ export default function Home() {
     });
   }
 
-  async function handleCheckpoint(featureName: string | null) {
+  async function handleCheckpoint(featureName: string | null, description?: string) {
     if (!projectId || !checkpoint) return;
     setCheckpoint(null);
 
@@ -124,21 +130,34 @@ export default function Home() {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const rowId = `upgrade_${featureName.toLowerCase().replace(/\s+/g, "_")}`;
+    const rowBase = featureName.toLowerCase().replace(/\s+/g, "_");
+    const testRowId = `test_${rowBase}`;
+    const buildRowId = `build_${rowBase}`;
+    const fixRowId = `fix_${rowBase}`;
     setTimeline((prev) => [
       ...prev,
-      { id: rowId, label: `Upgrade: ${featureName}`, state: "running" as NodeState },
+      { id: testRowId, label: `Tests: ${featureName}`, state: "running" as NodeState },
+      { id: buildRowId, label: `Build: ${featureName}`, state: "pending" as NodeState },
+      { id: fixRowId, label: `Fix: ${featureName}`, state: "pending" as NodeState },
     ]);
 
     try {
-      for await (const ev of streamCheckpoint(projectId, featureName, controller.signal)) {
+      for await (const ev of streamCheckpoint(projectId, featureName, description, controller.signal)) {
         const payload = JSON.parse(ev.data) as Record<string, unknown>;
         switch (ev.event) {
           case "node_update": {
             const node = payload.node as string;
             const updates = payload.updates as Record<string, unknown>;
-            if (node === "feature_builder") {
-              setRow(rowId, "done");
+            if (node === "feature_test_writer") {
+              setRow(testRowId, "done");
+              setRow(buildRowId, "running");
+              const newTests = updates.test_log as TestLogEntry[] | undefined;
+              if (Array.isArray(newTests) && newTests.length > 0) {
+                setTestLog((prev) => [...prev, ...newTests]);
+              }
+            } else if (node === "feature_builder") {
+              setRow(buildRowId, "done");
+              setRow(fixRowId, "running");
               const newBuild = updates.build_log as BuildPhase[] | undefined;
               if (Array.isArray(newBuild) && newBuild.length > 0) {
                 setBuildLog((prev) => [...prev, ...newBuild]);
@@ -148,6 +167,7 @@ export default function Home() {
                 setUpgradeHistory((prev) => [...prev, ...newUpgrade]);
               }
             } else if (node === "consistency_fixer") {
+              setRow(fixRowId, "done");
               const newFixer = updates.fixer_passes as FixerPass[] | undefined;
               if (Array.isArray(newFixer) && newFixer.length > 0) {
                 setFixerPasses((prev) => [...prev, ...newFixer]);
@@ -163,12 +183,20 @@ export default function Home() {
           case "done": {
             const uh = payload.upgrade_history as UpgradeHistoryEntry[] | undefined;
             if (uh && uh.length > 0) setUpgradeHistory(uh);
+            const tl = payload.test_log as TestLogEntry[] | undefined;
+            if (tl && tl.length > 0) setTestLog(tl);
             break;
           }
           case "error": {
             const msg = (payload.error as string) ?? "unknown error";
             setError(msg);
-            setRow(rowId, "failed");
+            setTimeline((prev) =>
+              prev.map((r) =>
+                (r.id === testRowId || r.id === buildRowId || r.id === fixRowId) && r.state !== "done"
+                  ? { ...r, state: "failed" as NodeState }
+                  : r,
+              ),
+            );
             break;
           }
         }
@@ -192,6 +220,7 @@ export default function Home() {
     setPlan(null);
     setDesignBrief(null);
     setBootstrapLog([]);
+    setTestLog([]);
     setBuildLog([]);
     setFixerPasses([]);
     setCodeReviews([]);
@@ -307,6 +336,13 @@ export default function Home() {
                 setBootstrapLog((prev) => [...prev, ...newLog]);
               }
               startNext("stack_bootstrapper");
+            } else if (node === "test_writer") {
+              setRow("test_writer", "done");
+              const newTests = updates.test_log as TestLogEntry[] | undefined;
+              if (Array.isArray(newTests) && newTests.length > 0) {
+                setTestLog((prev) => [...prev, ...newTests]);
+              }
+              startNext("test_writer");
             } else if (node === "agentic_builder") {
               setRow("agentic_builder", "done");
               const newBuild = updates.build_log as BuildPhase[] | undefined;
@@ -354,6 +390,8 @@ export default function Home() {
             if (db) setDesignBrief(db);
             const bl = payload.bootstrap_log as BootstrapStep[] | undefined;
             if (bl && bl.length > 0) setBootstrapLog(bl);
+            const tl = payload.test_log as TestLogEntry[] | undefined;
+            if (tl && tl.length > 0) setTestLog(tl);
             const bu = payload.build_log as BuildPhase[] | undefined;
             if (bu && bu.length > 0) setBuildLog(bu);
             const fx = payload.fixer_passes as FixerPass[] | undefined;
@@ -477,8 +515,9 @@ export default function Home() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
+              {/* Eligible features */}
               {checkpoint.eligible_features.map((feature: UpgradeFeature, i: number) => (
-                <div key={i} className="border border-border rounded-md p-3 space-y-2">
+                <div key={i} className="border border-border rounded-md p-3 space-y-1.5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -508,9 +547,56 @@ export default function Home() {
                   </div>
                 </div>
               ))}
-              <div className="pt-1 border-t border-border">
+              {/* Completed features */}
+              {checkpoint.completed.length > 0 && (
+                <div className="space-y-1 pt-1">
+                  {checkpoint.completed.map((h, i) => (
+                    <div key={i} className="flex items-center gap-2 text-xs text-muted-foreground pl-1">
+                      <span className="text-green-600 dark:text-green-400">✓</span>
+                      <span>{h.feature_name}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {/* Custom feature + stop */}
+              <div className="pt-2 border-t border-border space-y-3">
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-muted-foreground">Propose your own feature</p>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="custom-name-home" className="text-xs">Feature name</Label>
+                    <Input
+                      id="custom-name-home"
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      placeholder="e.g. Dark mode toggle"
+                      className="h-8 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="custom-desc-home" className="text-xs">Description</Label>
+                    <Textarea
+                      id="custom-desc-home"
+                      value={customDesc}
+                      onChange={(e) => setCustomDesc(e.target.value)}
+                      placeholder="Describe what should be added and how it should work…"
+                      rows={3}
+                      className="text-sm resize-none"
+                    />
+                  </div>
+                  <Button
+                    size="sm"
+                    disabled={customName.trim().length < 3 || customDesc.trim().length < 10}
+                    onClick={() => {
+                      handleCheckpoint(customName.trim(), customDesc.trim());
+                      setCustomName("");
+                      setCustomDesc("");
+                    }}
+                  >
+                    Build custom feature
+                  </Button>
+                </div>
                 <Button size="sm" variant="ghost" onClick={() => handleCheckpoint(null)}>
-                  Stop here, I'm done
+                  Stop here, I&apos;m done
                 </Button>
               </div>
             </CardContent>
@@ -765,9 +851,17 @@ export default function Home() {
               <CardDescription>
                 {fixerPasses.length} pass{fixerPasses.length === 1 ? "" : "es"}
                 {" · "}
-                final: {fixerPasses[fixerPasses.length - 1]?.typecheck_passing ? "tsc ✓" : "tsc ✗"}
-                {" "}
-                {fixerPasses[fixerPasses.length - 1]?.lint_passing ? "lint ✓" : "lint ✗"}
+                {(() => {
+                  const last = fixerPasses[fixerPasses.length - 1];
+                  if (!last) return null;
+                  return [
+                    last.typecheck_passing ? "tsc ✓" : "tsc ✗",
+                    last.lint_passing ? "lint ✓" : "lint ✗",
+                    last.tests_passing !== undefined
+                      ? (last.tests_passing ? "tests ✓" : "tests ✗")
+                      : null,
+                  ].filter(Boolean).join("  ");
+                })()}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
@@ -792,6 +886,7 @@ export default function Home() {
                     <span className="text-xs text-muted-foreground">
                       {p.files_written.length}f · {p.message_count}m · {p.duration_s}s
                       {" · "}tsc{p.typecheck_exit} lint{p.lint_exit}
+                      {p.tests_exit !== undefined ? ` tests${p.tests_exit}` : ""}
                     </span>
                   </summary>
                   <div className="mt-2 space-y-2">
@@ -812,6 +907,60 @@ export default function Home() {
                           ))}
                         </ul>
                       </div>
+                    )}
+                  </div>
+                </details>
+              ))}
+            </CardContent>
+          </Card>
+        )}
+
+        {testLog.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Test Writer</CardTitle>
+              <CardDescription>
+                {testLog.reduce((n, t) => n + t.files_written.length, 0)} test file
+                {testLog.reduce((n, t) => n + t.files_written.length, 0) !== 1 ? "s" : ""} written
+                {" · "}{testLog.filter((t) => t.status === "completed").length}/{testLog.length} runs completed
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              {testLog.map((t, i) => (
+                <details key={i} className="border-l-2 border-border pl-4">
+                  <summary className="cursor-pointer space-x-2">
+                    <span className="text-xs font-mono text-muted-foreground">
+                      {t.type === "feature_tests" && t.feature ? t.feature : "MVP tests"}
+                    </span>
+                    <span
+                      className={cn(
+                        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
+                        t.status === "completed"
+                          ? "bg-green-500/20 text-green-700 dark:text-green-400"
+                          : "bg-destructive/20 text-destructive",
+                      )}
+                    >
+                      {t.status}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {t.files_written.length} file{t.files_written.length !== 1 ? "s" : ""} · {t.duration_s}s
+                    </span>
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                    {t.files_written.length > 0 && (
+                      <div>
+                        <div className="text-xs font-medium">test files written</div>
+                        <ul className="text-xs font-mono text-muted-foreground">
+                          {t.files_written.map((f, j) => (
+                            <li key={j}>{f}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {t.final_summary && (
+                      <pre className="whitespace-pre-wrap text-xs text-muted-foreground max-h-40 overflow-auto">
+                        {t.final_summary}
+                      </pre>
                     )}
                   </div>
                 </details>

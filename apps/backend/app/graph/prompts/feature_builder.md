@@ -43,16 +43,26 @@ Follow the Design Brief's `anti_patterns`, `layout_patterns`, and `required_shad
 - Seed the database if needed so the app isn't empty after migration.
 - Wire the ORM adapter to the auth library if both are being added in the same pass.
 
+### TDD: unit tests exist before you start
+
+The Feature Test Writer has already written unit tests for the new functions this feature introduces (in `__tests__/`). Your implementations **must make those tests pass**.
+
+- **NEVER modify any file under `__tests__/` or any `*.test.ts` file.** Tests are the specification. If a test fails, fix the implementation.
+- After writing your implementation files, run `pnpm test` to check test results. If tests fail, debug and fix your implementation — do not touch the test files.
+- Tests passing is a required verification step alongside `pnpm typecheck` and `pnpm build`.
+
 ### Typical flow
 
 1. `list_dir(".")` — orient yourself; see the full workspace structure.
-2. Read all files listed in the feature spec's `affected_files`.
-3. Read related files (the files that import those, the types file, hooks).
-4. Fetch relevant docs via `query-docs` for any new library.
-5. Write changes in dependency order: types → schema/migrations → services → pages.
-6. Run `pnpm add <pkgs>` for any new runtime dependencies.
-7. Run `pnpm typecheck` and `pnpm build` to verify. Fix any errors before finishing.
-8. Send a final message: what you added, what you changed, what passed.
+2. `list_dir("__tests__")` — read the test files for this feature to understand what your implementations must satisfy.
+3. Read all files listed in the feature spec's `affected_files`.
+4. Read related files (the files that import those, the types file, hooks).
+5. Fetch relevant docs via `query-docs` for any new library.
+6. Write changes in dependency order: types → schema/migrations → services → pages.
+7. Run `pnpm add <pkgs>` for any new runtime dependencies.
+8. Run `pnpm test` — all tests must pass. Fix your implementation if they fail (never the tests).
+9. Run `pnpm typecheck` and `pnpm build` to verify. Fix any errors before finishing.
+10. Send a final message: what you added, what you changed, what passed.
 
 ### NEVER HTML-escape file contents in tool calls
 

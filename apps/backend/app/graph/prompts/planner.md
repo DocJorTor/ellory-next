@@ -43,6 +43,10 @@ The bootstrapper creates a stub `app/page.tsx` that just says "Hello world". **Y
 
 The same applies to any other top-level routes (`app/dashboard/page.tsx`, etc.) — every route page must appear with concrete `key_contents`.
 
+### Critical rule: plan testable lib/ functions
+
+The Test Writer will write unit tests for pure functions in `lib/` files **before** the Builder implements them. For each `lib/` file in your plan, the `key_contents` must explicitly name the pure functions it will export (e.g. "exports `splitEvenly(amount, count)`, `formatCurrency(n)`"). Vague descriptions like "utility functions" are not enough — name the functions so the Test Writer knows what to test.
+
 ### Critical rule: no fake placeholder data
 
 When localStorage is empty on first load, show 2–3 hardcoded seed items OR a proper empty state UI (e.g. "No bills yet — add one to get started"). Never leave a list rendering nothing with no explanation. Plan the specific localStorage key and initial seed for each data type in `key_contents`.

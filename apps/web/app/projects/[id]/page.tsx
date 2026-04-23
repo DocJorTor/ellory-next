@@ -107,10 +107,14 @@ const NODE_LABELS: Record<string, string> = {
   stack_researcher: "Stack Researcher",
   design_director: "Design Director",
   stack_bootstrapper: "Stack Bootstrapper",
+  test_writer: "Test Writer",
   agentic_builder: "Agentic Builder",
+  feature_test_writer: "Feature Test Writer",
+  feature_builder: "Feature Builder",
   consistency_fixer: "Consistency Fixer",
   code_reviewer: "Code Reviewer",
   docs_writer: "Docs Writer",
+  product_manager: "Product Manager",
 };
 
 type ResumeLog = { node: string; state: NodeState }[];
