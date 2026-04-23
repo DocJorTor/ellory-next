@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
-import { streamGenerate } from "@/lib/sse";
+import { streamCheckpoint, streamGenerate } from "@/lib/sse";
 import type {
   ArchitectureProposal,
   BootstrapStep,
   BuildPhase,
+  CheckpointPayload,
   CodeReviewEntry,
   CriticReview,
   Decision,
@@ -14,6 +16,9 @@ import type {
   ImplementationPlan,
   RefinedIdea,
   ResearchNote,
+  SetupDocs,
+  UpgradeFeature,
+  UpgradeHistoryEntry,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -45,11 +50,13 @@ function baseTimeline(): TimelineRow[] {
     { id: "architect_1", label: "Architect", state: "pending" },
     { id: "critic_1", label: "Critic", state: "pending" },
     { id: "planner", label: "Planner", state: "pending" },
+    { id: "stack_researcher", label: "Stack Researcher", state: "pending" },
     { id: "design_director", label: "Design Director", state: "pending" },
     { id: "stack_bootstrapper", label: "Stack Bootstrapper", state: "pending" },
     { id: "agentic_builder", label: "Agentic Builder", state: "pending" },
     { id: "consistency_fixer", label: "Consistency Fixer", state: "pending" },
     { id: "code_reviewer", label: "Code Reviewer", state: "pending" },
+    { id: "docs_writer", label: "Docs Writer", state: "pending" },
   ];
 }
 
@@ -68,8 +75,11 @@ export default function Home() {
   const [buildLog, setBuildLog] = useState<BuildPhase[]>([]);
   const [fixerPasses, setFixerPasses] = useState<FixerPass[]>([]);
   const [codeReviews, setCodeReviews] = useState<CodeReviewEntry[]>([]);
+  const [setupDocs, setSetupDocs] = useState<SetupDocs | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<TimelineRow[]>(baseTimeline());
+  const [checkpoint, setCheckpoint] = useState<CheckpointPayload | null>(null);
+  const [upgradeHistory, setUpgradeHistory] = useState<UpgradeHistoryEntry[]>([]);
   const abortRef = useRef<AbortController | null>(null);
 
   function setRow(id: string, state: NodeState) {
@@ -104,6 +114,73 @@ export default function Home() {
     });
   }
 
+  async function handleCheckpoint(featureName: string | null) {
+    if (!projectId || !checkpoint) return;
+    setCheckpoint(null);
+
+    if (featureName === null) return;
+
+    setStreaming(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const rowId = `upgrade_${featureName.toLowerCase().replace(/\s+/g, "_")}`;
+    setTimeline((prev) => [
+      ...prev,
+      { id: rowId, label: `Upgrade: ${featureName}`, state: "running" as NodeState },
+    ]);
+
+    try {
+      for await (const ev of streamCheckpoint(projectId, featureName, controller.signal)) {
+        const payload = JSON.parse(ev.data) as Record<string, unknown>;
+        switch (ev.event) {
+          case "node_update": {
+            const node = payload.node as string;
+            const updates = payload.updates as Record<string, unknown>;
+            if (node === "feature_builder") {
+              setRow(rowId, "done");
+              const newBuild = updates.build_log as BuildPhase[] | undefined;
+              if (Array.isArray(newBuild) && newBuild.length > 0) {
+                setBuildLog((prev) => [...prev, ...newBuild]);
+              }
+              const newUpgrade = updates.upgrade_history as UpgradeHistoryEntry[] | undefined;
+              if (Array.isArray(newUpgrade)) {
+                setUpgradeHistory((prev) => [...prev, ...newUpgrade]);
+              }
+            } else if (node === "consistency_fixer") {
+              const newFixer = updates.fixer_passes as FixerPass[] | undefined;
+              if (Array.isArray(newFixer) && newFixer.length > 0) {
+                setFixerPasses((prev) => [...prev, ...newFixer]);
+              }
+            }
+            break;
+          }
+          case "checkpoint_pending": {
+            const cp = payload as unknown as CheckpointPayload;
+            setCheckpoint(cp);
+            break;
+          }
+          case "done": {
+            const uh = payload.upgrade_history as UpgradeHistoryEntry[] | undefined;
+            if (uh && uh.length > 0) setUpgradeHistory(uh);
+            break;
+          }
+          case "error": {
+            const msg = (payload.error as string) ?? "unknown error";
+            setError(msg);
+            setRow(rowId, "failed");
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unknown error");
+    } finally {
+      setStreaming(false);
+      abortRef.current = null;
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -118,8 +195,11 @@ export default function Home() {
     setBuildLog([]);
     setFixerPasses([]);
     setCodeReviews([]);
+    setSetupDocs(null);
     setProjectId(null);
     setTimeline(baseTimeline());
+    setCheckpoint(null);
+    setUpgradeHistory([]);
     setStreaming(true);
 
     const controller = new AbortController();
@@ -212,6 +292,9 @@ export default function Home() {
                 | undefined;
               if (newPlan) setPlan(newPlan);
               startNext("planner");
+            } else if (node === "stack_researcher") {
+              setRow("stack_researcher", "done");
+              startNext("stack_researcher");
             } else if (node === "design_director") {
               setRow("design_director", "done");
               const newBrief = updates.design_brief as DesignBrief | undefined;
@@ -246,6 +329,11 @@ export default function Home() {
               if (Array.isArray(newReviews) && newReviews.length > 0) {
                 setCodeReviews((prev) => [...prev, ...newReviews]);
               }
+              startNext("code_reviewer");
+            } else if (node === "docs_writer") {
+              setRow("docs_writer", "done");
+              const docs = updates.setup_docs as SetupDocs | undefined;
+              if (docs) setSetupDocs(docs);
             }
             break;
           }
@@ -272,6 +360,23 @@ export default function Home() {
             if (fx && fx.length > 0) setFixerPasses(fx);
             const cr = payload.code_reviews as CodeReviewEntry[] | undefined;
             if (cr && cr.length > 0) setCodeReviews(cr);
+            const sd = payload.setup_docs as SetupDocs | null | undefined;
+            if (sd) setSetupDocs(sd);
+            const uh = payload.upgrade_history as UpgradeHistoryEntry[] | undefined;
+            if (uh && uh.length > 0) setUpgradeHistory(uh);
+            break;
+          }
+          case "checkpoint_pending": {
+            const cp = payload as unknown as CheckpointPayload;
+            setCheckpoint(cp);
+            // Mark product_manager row as done (add it if not already present)
+            setTimeline((prev) => {
+              const hasPm = prev.some((r) => r.id === "product_manager");
+              const next = hasPm
+                ? prev.map((r) => r.id === "product_manager" ? { ...r, state: "done" as NodeState } : r)
+                : [...prev, { id: "product_manager", label: "Product Manager", state: "done" as NodeState }];
+              return next;
+            });
             break;
           }
           case "error": {
@@ -302,7 +407,6 @@ export default function Home() {
     <main className="min-h-screen bg-background text-foreground">
       <div className="mx-auto max-w-3xl px-6 py-16 space-y-10">
         <header className="space-y-2">
-          <h1 className="text-4xl font-bold tracking-tight">Ellory</h1>
           <p className="text-muted-foreground">
             Submit a product idea. CEO refines it. Decision Engine makes the
             three most important architectural calls. Architect proposes a
@@ -351,8 +455,67 @@ export default function Home() {
                 </li>
               ))}
             </ul>
+            {!streaming && projectId && (
+              <div className="mt-4 pt-4 border-t border-border">
+                <Link
+                  href={`/projects/${projectId}`}
+                  className="text-sm font-medium text-primary hover:underline"
+                >
+                  View project →
+                </Link>
+              </div>
+            )}
           </CardContent>
         </Card>
+
+        {checkpoint && !streaming && (
+          <Card className="border-primary">
+            <CardHeader>
+              <CardTitle className="text-sm">Available upgrades</CardTitle>
+              <CardDescription>
+                {checkpoint.completed.length} of {checkpoint.total} upgrades complete — choose a feature to build next
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              {checkpoint.eligible_features.map((feature: UpgradeFeature, i: number) => (
+                <div key={i} className="border border-border rounded-md p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold">{feature.feature_name}</span>
+                        <span
+                          className={cn(
+                            "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
+                            feature.complexity === "low"
+                              ? "bg-green-500/20 text-green-700 dark:text-green-400"
+                              : feature.complexity === "medium"
+                              ? "bg-amber-500/20 text-amber-700 dark:text-amber-400"
+                              : "bg-primary/20 text-primary",
+                          )}
+                        >
+                          {feature.complexity}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{feature.description}</p>
+                    </div>
+                    <Button
+                      size="sm"
+                      className="shrink-0"
+                      onClick={() => handleCheckpoint(feature.feature_name)}
+                    >
+                      Build
+                    </Button>
+                  </div>
+                </div>
+              ))}
+              <div className="pt-1 border-t border-border">
+                <Button size="sm" variant="ghost" onClick={() => handleCheckpoint(null)}>
+                  Stop here, I'm done
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {error && (
           <Card className="border-destructive">
@@ -929,6 +1092,67 @@ export default function Home() {
                   )}
                 </section>
               ))}
+            </CardContent>
+          </Card>
+        )}
+
+        {upgradeHistory.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Upgrades</CardTitle>
+              <CardDescription>
+                {upgradeHistory.filter((h) => h.status === "completed").length} completed
+                {upgradeHistory.filter((h) => h.status === "skipped").length > 0 &&
+                  ` · ${upgradeHistory.filter((h) => h.status === "skipped").length} skipped`}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm">
+              {upgradeHistory.map((h, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
+                      h.status === "completed"
+                        ? "bg-green-500/20 text-green-700 dark:text-green-400"
+                        : h.status === "skipped"
+                        ? "bg-muted text-muted-foreground"
+                        : "bg-destructive/20 text-destructive",
+                    )}
+                  >
+                    {h.status}
+                  </span>
+                  <span className="font-medium">{h.feature_name}</span>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
+
+        {setupDocs && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Setup Docs</CardTitle>
+              <CardDescription>
+                {setupDocs.files_written.length > 0
+                  ? `Written to workspace: ${setupDocs.files_written.join(", ")}`
+                  : "Generated by Docs Writer"}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6 text-sm">
+              <section className="space-y-2">
+                <h3 className="font-semibold">README.md</h3>
+                <pre className="bg-muted rounded-md p-4 text-xs overflow-x-auto whitespace-pre-wrap font-mono max-h-96 overflow-y-auto">
+                  {setupDocs.readme}
+                </pre>
+              </section>
+              {setupDocs.docker_compose && (
+                <section className="space-y-2">
+                  <h3 className="font-semibold">docker-compose.yml</h3>
+                  <pre className="bg-muted rounded-md p-4 text-xs overflow-x-auto whitespace-pre-wrap font-mono">
+                    {setupDocs.docker_compose}
+                  </pre>
+                </section>
+              )}
             </CardContent>
           </Card>
         )}

@@ -49,6 +49,7 @@ def _phase_task(
     if phase.get("files"):
         parts.append("")
         parts.append("## Files to create or modify")
+        has_page = False
         for f in phase["files"]:
             parts.append("")
             parts.append(f"### `{f['path']}`")
@@ -57,6 +58,16 @@ def _phase_task(
                 parts.append("**Key contents:**")
                 for kc in f["key_contents"]:
                     parts.append(f"- {kc}")
+            if f["path"].endswith("page.tsx"):
+                has_page = True
+        if has_page:
+            parts.append("")
+            parts.append(
+                "> ⚠ This phase includes one or more `page.tsx` files. "
+                "The bootstrapper already created stub versions that say 'Hello world'. "
+                "You MUST overwrite each `page.tsx` with a complete, wired-up implementation "
+                "that imports and renders the real components. Never leave a page as a stub."
+            )
 
     if phase.get("dependencies"):
         parts.append("")

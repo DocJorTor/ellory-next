@@ -28,6 +28,10 @@ def _format_context(state: ElloryState) -> str:
         *format_refined_idea(ri),
         "",
         "# Prior decisions",
+        "> IMPORTANT: decisions about auth libraries (Clerk, better-auth, Auth.js, Lucia),",
+        "> databases/ORMs (Drizzle, Prisma, Neon, Postgres, SQLite), and payment/email",
+        "> services (Stripe, Resend) belong ONLY in the upgrade_roadmap.",
+        "> They must NEVER appear in any MVP phase.",
     ]
 
     decisions = state.get("decisions") or []

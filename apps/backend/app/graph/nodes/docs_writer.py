@@ -59,20 +59,17 @@ def _read_workspace_file(workspace: Workspace, *candidates: str) -> tuple[str, s
 
 def _build_context(state: ElloryState, workspace: Workspace) -> str:
     ri = state.get("refined_idea") or {}
-    decisions = state.get("decisions") or []
 
     parts: list[str] = [
         "# Project",
         f"**Title:** {ri.get('title', '(unknown)')}",
         f"**Problem:** {ri.get('core_problem', '(unknown)')}",
         f"**Scope:** {ri.get('scope', '(unknown)')}",
+        "",
+        "> **Important:** Document ONLY what is actually installed in this workspace.",
+        "> Derive everything from the package.json and env files below.",
+        "> Do NOT mention technologies, services, or libraries that are not in package.json.",
     ]
-
-    if decisions:
-        parts.append("")
-        parts.append("## Key decisions")
-        for d in decisions:
-            parts.append(f"- **{d['question']}** → {d['chosen']}")
 
     # Environment variables — the most important input for docs generation.
     for label, *candidates in [
@@ -164,4 +161,13 @@ async def docs_writer_node(state: ElloryState) -> dict:
         duration=time.monotonic() - started,
         files_written=files_written,
     )
-    return {}
+    return {
+        "setup_docs": {
+            "readme": docs.readme,
+            "docker_compose": docs.docker_compose,
+            "files_written": files_written,
+        },
+        # Signal that the MVP is complete so the consistency_fixer routes to
+        # product_manager instead of code_reviewer on subsequent feature passes.
+        "mvp_complete": True,
+    }

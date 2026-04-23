@@ -10,6 +10,7 @@ from app.core.logger import logger
 from app.core.settings import get_settings
 from app.graph.builder import build_graph
 from app.routers import generate as generate_router
+from app.routers import projects as projects_router
 from app.routers import tools as tools_router
 from app.tools.mcp import lifespan_mcp
 
@@ -68,6 +69,7 @@ def create_app() -> FastAPI:
         return {"status": "ready"}
 
     app.include_router(generate_router.router)
+    app.include_router(projects_router.router)
     app.include_router(tools_router.router)
 
     return app

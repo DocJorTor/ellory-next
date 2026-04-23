@@ -71,7 +71,36 @@ export type PlanPhase = {
 
 export type ImplementationPlan = {
   phases: PlanPhase[];
+  upgrade_roadmap: UpgradeFeature[];
   notes: string;
+};
+
+export type UpgradeFeature = {
+  feature_name: string;
+  description: string;
+  rationale: string;
+  affected_files: string[];
+  complexity: "low" | "medium" | "high";
+  requires: string[];
+};
+
+export type UpgradeHistoryEntry = {
+  feature_name: string;
+  status: "completed" | "skipped" | "error" | "in_progress";
+  error?: string;
+};
+
+export type CheckpointPayload = {
+  eligible_features: UpgradeFeature[];
+  completed: UpgradeHistoryEntry[];
+  total: number;
+};
+
+export type FeaturesResponse = {
+  upgrade_roadmap: UpgradeFeature[];
+  upgrade_history: UpgradeHistoryEntry[];
+  eligible: UpgradeFeature[];
+  ineligible: UpgradeFeature[];
 };
 
 export type BootstrapStep = {
@@ -132,6 +161,32 @@ export type FixerPass = {
   error?: string;
 };
 
+export type ColorToken = {
+  name: string;
+  light: string;
+  dark: string;
+};
+
+export type TypographyRule = {
+  element: string;
+  classes: string;
+};
+
+export type DesignBrief = {
+  direction_summary: string;
+  palette: ColorToken[];
+  typography: TypographyRule[];
+  required_shadcn_components: string[];
+  layout_patterns: string[];
+  anti_patterns: string[];
+};
+
+export type SetupDocs = {
+  readme: string;
+  docker_compose: string | null;
+  files_written: string[];
+};
+
 export type GenerateResponse = {
   project_id: string;
   thread_id: string;
@@ -146,6 +201,29 @@ export type GenerateResponse = {
   build_log: BuildPhase[];
   fixer_passes: FixerPass[];
   code_reviews: CodeReviewEntry[];
+  setup_docs: SetupDocs | null;
+};
+
+export type ProjectStatus = "created" | "running" | "completed" | "failed";
+
+export type ProjectSummary = {
+  id: string;
+  title: string;
+  raw_idea: string;
+  status: ProjectStatus;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ProjectDetail = ProjectSummary & {
+  refined_idea: RefinedIdea | null;
+  decisions: Decision[];
+  architecture_proposals: ArchitectureProposal[];
+  critic_reviews: CriticReview[];
+  implementation_plan: ImplementationPlan | null;
+  code_reviews: CodeReviewEntry[];
+  last_run_error: string | null;
+  last_run_started_at: string | null;
 };
 
 const API_BASE =
@@ -162,4 +240,31 @@ export async function generate(idea: string): Promise<GenerateResponse> {
     throw new Error(`generate failed: ${res.status} ${text}`);
   }
   return (await res.json()) as GenerateResponse;
+}
+
+export async function listProjects(): Promise<ProjectSummary[]> {
+  const res = await fetch(`${API_BASE}/projects`);
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`listProjects failed: ${res.status} ${text}`);
+  }
+  return (await res.json()) as ProjectSummary[];
+}
+
+export async function getProject(id: string): Promise<ProjectDetail> {
+  const res = await fetch(`${API_BASE}/projects/${id}`);
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`getProject failed: ${res.status} ${text}`);
+  }
+  return (await res.json()) as ProjectDetail;
+}
+
+export async function getFeatures(projectId: string): Promise<FeaturesResponse> {
+  const res = await fetch(`${API_BASE}/projects/${projectId}/features`);
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`getFeatures failed: ${res.status} ${text}`);
+  }
+  return (await res.json()) as FeaturesResponse;
 }

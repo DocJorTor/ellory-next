@@ -17,36 +17,43 @@ export async function* streamGenerate(
     const text = await res.text().catch(() => "");
     throw new Error(`stream failed: ${res.status} ${text}`);
   }
+  yield* _consumeSSE(res.body);
+}
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) {
-        if (buffer.trim()) {
-          const ev = parseBlock(buffer);
-          if (ev) yield ev;
-        }
-        break;
-      }
-      // Normalize CRLF → LF so a single `\n\n` separator check suffices.
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-
-      let idx: number;
-      while ((idx = buffer.indexOf("\n\n")) !== -1) {
-        const raw = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        if (!raw) continue;
-        const ev = parseBlock(raw);
-        if (ev) yield ev;
-      }
-    }
-  } finally {
-    reader.releaseLock();
+export async function* streamResume(
+  projectId: string,
+  signal?: AbortSignal,
+): AsyncGenerator<SSEEvent> {
+  const res = await fetch(`${API_BASE}/projects/${projectId}/resume/stream`, {
+    method: "POST",
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`resume failed: ${res.status} ${text}`);
   }
+  yield* _consumeSSE(res.body);
+}
+
+export async function* streamCheckpoint(
+  projectId: string,
+  featureName: string | null,
+  description?: string,
+  signal?: AbortSignal,
+): AsyncGenerator<SSEEvent> {
+  const body: Record<string, unknown> = { feature_name: featureName };
+  if (description) body.description = description;
+  const res = await fetch(`${API_BASE}/projects/${projectId}/checkpoint/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`checkpoint stream failed: ${res.status} ${text}`);
+  }
+  yield* _consumeSSE(res.body);
 }
 
 function parseBlock(raw: string): SSEEvent | null {
@@ -62,3 +69,33 @@ function parseBlock(raw: string): SSEEvent | null {
   }
   return data ? { event, data } : null;
 }
+
+async function* _consumeSSE(body: ReadableStream<Uint8Array>): AsyncGenerator<SSEEvent> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        if (buffer.trim()) {
+          const ev = parseBlock(buffer);
+          if (ev) yield ev;
+        }
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let idx: number;
+      while ((idx = buffer.indexOf("\n\n")) !== -1) {
+        const raw = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        if (!raw) continue;
+        const ev = parseBlock(raw);
+        if (ev) yield ev;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+

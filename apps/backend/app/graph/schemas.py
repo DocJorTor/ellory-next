@@ -20,6 +20,23 @@ class RefinedIdea(BaseModel):
     scope: str = Field(
         description="A crisp scope statement for the MVP: what's in, what's explicitly out."
     )
+    explicit_user_constraints: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Any preferences or requirements the user explicitly stated in their raw idea — "
+            "tech choices, style direction, coding conventions, or anything else. "
+            "Extract verbatim or near-verbatim. Examples: "
+            "'use Clerk for authentication', "
+            "'use local Postgres (not a managed service)', "
+            "'use Stripe for payments', "
+            "'minimal dark UI with a terminal aesthetic', "
+            "'no external UI libraries — plain Tailwind only', "
+            "'follow the feature-folder structure'. "
+            "Leave empty if the user expressed no specific preferences. "
+            "Do NOT infer or recommend — only extract verbatim user intent. "
+            "These are BINDING — downstream nodes must not override them."
+        ),
+    )
 
 
 class Decision(BaseModel):
@@ -176,10 +193,45 @@ class ResearchQueryPlan(BaseModel):
     queries: list[ResearchQuery] = Field(min_length=3, max_length=10)
 
 
+class UpgradeFeature(BaseModel):
+    feature_name: str = Field(
+        description="Short name for this feature, e.g. 'User Authentication', 'Database Persistence', 'Email Notifications'."
+    )
+    description: str = Field(
+        description="What gets added or changed in this upgrade, in 1-2 sentences."
+    )
+    rationale: str = Field(
+        description="Why this is the logical next step after the MVP, in 1-2 sentences."
+    )
+    affected_files: list[str] = Field(
+        default_factory=list,
+        description="Estimated workspace-relative file paths that will be created or significantly modified.",
+    )
+    complexity: str = Field(
+        description="Implementation complexity: 'low' (< 1 hour), 'medium' (1-3 hours), or 'high' (3+ hours)."
+    )
+    requires: list[str] = Field(
+        default_factory=list,
+        description=(
+            "feature_name values of other upgrade features that must be completed before this one. "
+            "Example: 'Database Persistence' must precede 'User Authentication' if auth uses the DB."
+        ),
+    )
+
+
 class ImplementationPlan(BaseModel):
     phases: list[PlanPhase] = Field(
-        description="Ordered phases. Order matters — later phases depend on earlier ones.",
+        description="Ordered MVP phases. Order matters — later phases depend on earlier ones.",
         min_length=2,
+    )
+    upgrade_roadmap: list[UpgradeFeature] = Field(
+        default_factory=list,
+        description=(
+            "Ordered list of production feature upgrades to apply after the MVP is approved by the user. "
+            "Start with foundational upgrades (database, auth) before dependent ones (payments, email, etc.). "
+            "Each upgrade is applied one at a time, with user approval before each step. "
+            "Leave empty if the MVP is already a complete production app."
+        ),
     )
     notes: str = Field(
         default="",

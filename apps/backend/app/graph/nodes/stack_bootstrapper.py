@@ -89,6 +89,34 @@ async def stack_bootstrapper_node(state: ElloryState) -> dict:
         log_node_end(NODE, thread_id, duration=time.monotonic() - started, steps=len(log))
         return {"bootstrap_log": log, "errors": [f"stack_bootstrapper.create_next_app: {exc}"]}
 
+    # 2b. Patch next.config.ts to set turbopack.root to the workspace directory.
+    #     Without this, Next.js detects multiple lockfiles (the workspace's pnpm-lock.yaml
+    #     alongside any parent-dir lockfile) and warns about an incorrect inferred root.
+    next_config_content = """\
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  turbopack: {
+    root: __dirname,
+  },
+};
+
+export default nextConfig;
+"""
+    try:
+        next_config_path = workspace.root / "next.config.ts"
+        next_config_path.write_text(next_config_content, encoding="utf-8")
+        log.append({
+            "step": "patch_next_config",
+            "cmd": ["write", "next.config.ts"],
+            "exit_code": 0,
+            "stdout": "Set turbopack.root = __dirname",
+            "stderr": "",
+        })
+    except Exception as exc:
+        log.append(_err_entry("patch_next_config", ["write", "next.config.ts"], exc))
+        logger.warning(f"stack_bootstrapper.patch_next_config: {exc} (non-fatal)")
+
     # 3. shadcn init — sets up components.json + lib/utils.ts inside the generated project.
     shadcn_cmd = ["pnpm", "dlx", "shadcn@latest", "init", "--yes", "--defaults"]
     try:

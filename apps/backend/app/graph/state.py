@@ -16,4 +16,12 @@ class ElloryState(TypedDict):
     build_log: Annotated[list[dict[str, Any]], add]
     fixer_passes: Annotated[list[dict[str, Any]], add]
     code_reviews: Annotated[list[dict[str, Any]], add]
-    errors: Annotated[list[str], add]
+    setup_docs: NotRequired[dict[str, Any]]
+    # Progressive upgrade fields
+    current_feature: NotRequired[dict[str, Any]]  # feature being built; None when not upgrading
+    upgrade_history: Annotated[list[dict[str, Any]], add]  # completed/skipped upgrades
+    mvp_complete: NotRequired[bool]  # set True after docs_writer; gates fixer routing
+    # Replace semantics (no `add` reducer): each node owns the full errors list.
+    # This lets the resume endpoint clear errors before retrying without fighting
+    # an append-only reducer.
+    errors: list[str]

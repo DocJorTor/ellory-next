@@ -26,6 +26,8 @@ Produce a **docker-compose.yml** only when the project needs a self-hostable ser
 
 ## Rules
 
+- **Only document what is actually installed.** Derive the stack entirely from `package.json` and env files. If a library or service is not in `package.json` and not referenced by an env var, do not mention it.
+- **Never mention future features.** If auth (Clerk, better-auth, etc.) or a database (Postgres, Prisma, Drizzle, etc.) are not in `package.json`, they must not appear in the README at all — not as "coming soon", not as "optional setup", not in any form.
 - Never invent env vars that aren't in the env file
 - Be specific about WHERE to get each credential — not just "add your API key"
 - For database URLs: show the full format string so the developer can fill in values

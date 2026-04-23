@@ -10,9 +10,12 @@ from app.graph.nodes.critic import critic_node
 from app.graph.nodes.decision_engine import decision_engine_node
 from app.graph.nodes.design_director import design_director_node
 from app.graph.nodes.docs_writer import docs_writer_node
+from app.graph.nodes.feature_builder import feature_builder_node
 from app.graph.nodes.planner import planner_node
+from app.graph.nodes.product_manager import product_manager_node
 from app.graph.nodes.researcher import researcher_node
 from app.graph.nodes.stack_bootstrapper import stack_bootstrapper_node
+from app.graph.nodes.stack_researcher import stack_researcher_node
 from app.graph.state import ElloryState
 
 MAX_ARCH_REVISIONS = 3
@@ -46,12 +49,6 @@ def _route_after_bootstrap(state: ElloryState) -> str:
 
 
 def _route_after_builder(state: ElloryState) -> str:
-    """Always proceed to consistency_fixer unless there are explicit errors.
-
-    Previously this returned END when all phases had a non-'completed' status,
-    which skipped the Consistency Fixer and Code Reviewer entirely. The fixer
-    can clean up partial builds, so we only skip the pipeline on hard errors.
-    """
     if state.get("errors"):
         return END
     return "consistency_fixer"
@@ -60,12 +57,26 @@ def _route_after_builder(state: ElloryState) -> str:
 def _route_after_fixer(state: ElloryState) -> str:
     if state.get("errors"):
         return END
+    # After the MVP docs_writer runs it sets mvp_complete=True.
+    # Subsequent fixer passes (from feature upgrades) route back to product_manager.
+    if state.get("mvp_complete"):
+        return "product_manager"
     return "code_reviewer"
+
+
+def _route_after_pm(state: ElloryState) -> str:
+    if state.get("errors"):
+        return END
+    if state.get("current_feature"):
+        return "feature_builder"
+    return END
 
 
 def build_graph(checkpointer=None):
     settings = get_settings()
     graph = StateGraph(ElloryState)
+
+    # --- Planning nodes (unchanged) ---
     graph.add_node("ceo", ceo_node)
     graph.add_node("decision_engine", decision_engine_node)
     graph.add_node("researcher", researcher_node)
@@ -74,11 +85,19 @@ def build_graph(checkpointer=None):
     graph.add_node("planner", planner_node)
     graph.add_node("design_director", design_director_node)
     graph.add_node("stack_bootstrapper", stack_bootstrapper_node)
+    graph.add_node("stack_researcher", stack_researcher_node)
+
+    # --- Build nodes ---
     graph.add_node("agentic_builder", agentic_builder_node)
     graph.add_node("consistency_fixer", consistency_fixer_node)
     graph.add_node("code_reviewer", code_reviewer_node)
     graph.add_node("docs_writer", docs_writer_node)
 
+    # --- Progressive upgrade nodes ---
+    graph.add_node("product_manager", product_manager_node)
+    graph.add_node("feature_builder", feature_builder_node)
+
+    # --- Edges: planning pipeline ---
     graph.add_edge(START, "ceo")
     graph.add_edge("ceo", "decision_engine")
     graph.add_conditional_edges(
@@ -93,8 +112,11 @@ def build_graph(checkpointer=None):
         _route_after_critic,
         {"architect": "architect", "planner": "planner", END: END},
     )
-    graph.add_edge("planner", "design_director")
+    graph.add_edge("planner", "stack_researcher")
+    graph.add_edge("stack_researcher", "design_director")
     graph.add_edge("design_director", "stack_bootstrapper")
+
+    # --- Edges: MVP build pipeline ---
     graph.add_conditional_edges(
         "stack_bootstrapper",
         _route_after_bootstrap,
@@ -105,13 +127,24 @@ def build_graph(checkpointer=None):
         _route_after_builder,
         {"consistency_fixer": "consistency_fixer", END: END},
     )
+    # consistency_fixer routes to code_reviewer (MVP) or product_manager (post-feature)
     graph.add_conditional_edges(
         "consistency_fixer",
         _route_after_fixer,
-        {"code_reviewer": "code_reviewer", END: END},
+        {"code_reviewer": "code_reviewer", "product_manager": "product_manager", END: END},
     )
     graph.add_edge("code_reviewer", "docs_writer")
-    graph.add_edge("docs_writer", END)
+    # docs_writer → product_manager (starts upgrade loop)
+    graph.add_edge("docs_writer", "product_manager")
+
+    # --- Edges: progressive upgrade loop ---
+    graph.add_conditional_edges(
+        "product_manager",
+        _route_after_pm,
+        {"feature_builder": "feature_builder", END: END},
+    )
+    # feature_builder → consistency_fixer → (mvp_complete=True) → product_manager
+    graph.add_edge("feature_builder", "consistency_fixer")
 
     # Optional human-in-the-loop pause before bootstrapping (set
     # ENABLE_ARCHITECT_INTERRUPT=true in .env to allow reviewing the plan before

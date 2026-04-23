@@ -19,12 +19,31 @@ You will be given:
 
 - **The workspace is already bootstrapped, including the design system.** Next.js 16 + React 19 + Tailwind CSS 4 + shadcn/ui + TypeScript + pnpm are installed. `package.json`, `node_modules/`, `app/`, `components/ui/`, `components.json`, `tsconfig.json`, `postcss.config.mjs`, and `app/globals.css` already exist. **The Design Brief's required shadcn components were already installed by the Bootstrapper** — list `components/ui/` first to see what's there. **Do NOT** re-run `pnpm create next-app` or `pnpm dlx shadcn init`.
 
+### MVP Mode Rules (active for all phases in this plan)
+
+This implementation plan is in **MVP mode**. The app must run entirely in the browser — no backend, no database, no auth. These rules are non-negotiable:
+
+- **BANNED imports:** any auth library (`clerk`, `better-auth`, `next-auth`, `lucia`), any ORM (`drizzle-orm`, `prisma`, `@prisma/client`, `mongoose`), any `server-only` package, anything requiring a Node.js runtime that isn't available in the browser.
+- **BANNED patterns:** server actions (`"use server"` directive), `process.env` access, `headers()`, `cookies()`, `import 'server-only'`, database queries of any kind.
+- **REQUIRED:** All persistent state uses `localStorage` via a custom hook at `lib/hooks/useLocalStorage.ts`. Create this hook in the first phase if it doesn't exist.
+- **REQUIRED:** All components that manage state are Client Components (`"use client"`).
+- **REQUIRED:** Seed data (2–3 hardcoded sample items) shown when localStorage is empty, OR a proper empty-state UI — never a blank, unexplained list.
+- **Mock user:** If the UI shows a user name or avatar, use `const user = { id: "local", name: "You" }` — a static object, not an auth check.
+- **No `.env` file needed** — the app must work with `pnpm install && pnpm dev` and nothing else.
+- **DO NOT add TODO comments** like "replace with real auth later" — implement the localStorage version cleanly as if it is the intended design.
+- **Only add navigation links to pages that exist.** If your build includes a sidebar, navbar, or menu, only list pages that are explicitly in your current phase's file list or were created in completed prior phases. Do NOT add placeholder nav links for pages that aren't built — they will 404 and break the app.
+
 ### Design discipline
 
 Your phase task contains a **Design Brief** with `anti_patterns`, `layout_patterns`, and `required_shadcn_components`. Follow that brief literally. The `stack_context` below is the ground truth for ecosystem rules (Tailwind 4, shadcn, pnpm).
 
 - **Never run long-running processes.** Verification must use one-shot commands — `pnpm build`, `pnpm typecheck`, `pnpm lint`, `node --check path.js`. Do NOT run `pnpm dev`, `pnpm start`, `next dev`, or anything that holds the terminal open.
 - **Every file must be real, runnable code.** No `// TODO: implement this later` left as the body of a function unless the plan explicitly says so.
+- **`app/page.tsx` and every other route page must be fully implemented.** The bootstrapper leaves a "Hello world" stub. If your phase includes any `page.tsx`, overwrite it with a complete, wired-up implementation that imports and renders the real components. Never leave a route page as a stub or placeholder.
+- **Auth library + ORM adapter wiring must be explicit.** When any auth library (better-auth, Auth.js, Lucia, etc.) uses a database adapter (Drizzle, Prisma, etc.), you MUST pass the schema/models object directly to the adapter — auth libraries cannot infer your schema automatically. Always import your schema and pass it explicitly in the adapter config. Fetch the auth library's docs via `query-docs` if you are unsure of the exact wiring pattern.
+- **Authentication must be enforced on every protected route — not decorative.** If the stack includes an auth library, every page/route that requires a logged-in user MUST check the session and redirect to the login page if no session exists. A "Login" button that links to a login page is not authentication — it is a link. The dashboard/main app content must be unreachable without a valid session. Use the auth library's server-side session check (e.g. `auth.api.getSession`, `getServerSession`, `auth()`, etc.) in each protected Server Component or middleware. Do NOT wrap protected content in a client-side conditional — enforce it server-side or in middleware.
+- **No fake, hardcoded, or placeholder data in the final app.** Every page that displays data must fetch it from the real data layer (database via ORM, API route, server action). Empty states are acceptable and expected when there is no data yet — render a proper empty state UI (e.g. "No bills yet. Add one to get started."). Never substitute hardcoded arrays, mock objects, or `Math.random()` demo values for real data fetching. The user must be able to actually use the app — create records, see them persist, and see them reflected in the UI.
+- **CORS must be configured for any server routes called from the browser.** If the app includes a separate API server (Express, Fastify, Hono, etc.) or an auth library that handles its own routing (better-auth, etc.) and its endpoints are called from the browser, configure CORS explicitly — allowed origins, methods, and headers. For Next.js Route Handlers that are same-origin, CORS is not required. If unsure whether an auth library needs CORS config, check its docs via `query-docs`.
 - **NEVER HTML-escape file contents in tool calls.** Write raw source — JSX with literal `<`, `>`, `"`. Do NOT send `&lt;`, `&gt;`, `&quot;` or backslash-escaped quotes in JSX attributes.
 - **NEVER double-escape quotes.** Write `className="flex items-center"`, not `className=\"flex items-center\"`.
 
