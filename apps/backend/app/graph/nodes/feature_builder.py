@@ -19,8 +19,11 @@ from langgraph.prebuilt import create_react_agent
 
 from app.core.llm import get_builder_chat_model
 from app.core.logger import log_node_end, log_node_start, logger
+from app.core.settings import get_settings
 from app.graph.prompts import load_prompt
 from app.graph.state import ElloryState
+from app.services.git_service import git_commit_push
+from app.services.github_service import GitHubService
 from app.tools.fs import fs_tools_for
 from app.tools.mcp import get_context7_tools
 from app.tools.shell import shell_tool_for
@@ -248,6 +251,7 @@ async def feature_builder_node(state: ElloryState) -> dict:
             ],
             "upgrade_history": [{"feature_name": feature_name, "status": "error", "error": str(exc)}],
             "current_feature": None,
+            "fixer_pass_index": 0,
         }
 
     summary = _summarize_messages(result.get("messages", []))
@@ -261,7 +265,7 @@ async def feature_builder_node(state: ElloryState) -> dict:
         files=len(summary["files_written"]),
     )
 
-    return {
+    out: dict = {
         "build_log": [
             {
                 "phase": f"[upgrade] {feature_name}",
@@ -272,4 +276,28 @@ async def feature_builder_node(state: ElloryState) -> dict:
         ],
         "upgrade_history": [{"feature_name": feature_name, "status": "completed"}],
         "current_feature": None,
+        "fixer_pass_index": 0,
     }
+
+    github_repo: str | None = state.get("github_repo")
+    commit_msg = f"feat: {feature_name}"
+    record = await git_commit_push(workspace, commit_msg, NODE, github_repo)
+    if record:
+        out["git_commits"] = [record]
+
+    settings = get_settings()
+    if github_repo and settings.github_token and settings.github_owner:
+        feature_key = f"feature:{feature_name}"
+        issue_map: dict = state.get("github_issue_map") or {}
+        issue_num = issue_map.get(feature_key)
+        if issue_num:
+            github = GitHubService(settings.github_token, settings.github_owner)
+            try:
+                await github.close_issue(
+                    github_repo, issue_num,
+                    f"Shipped in commit {record['sha'] if record else '?'}"
+                )
+            finally:
+                await github.aclose()
+
+    return out

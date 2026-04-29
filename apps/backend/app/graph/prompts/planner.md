@@ -43,6 +43,17 @@ The bootstrapper creates a stub `app/page.tsx` that just says "Hello world". **Y
 
 The same applies to any other top-level routes (`app/dashboard/page.tsx`, etc.) — every route page must appear with concrete `key_contents`.
 
+### Critical rule: NEVER include seeded framework files in any phase
+
+The bootstrapper pre-seeds these files with correct Next.js constraints. **Do NOT include any of the following in any phase's `files` list:**
+
+- `app/global-error.tsx` — must have zero shadcn/context imports; pre-seeded correctly
+- `app/error.tsx` — pre-seeded with correct shadcn Button usage
+- `app/not-found.tsx` — pre-seeded as a Server Component
+- `app/loading.tsx` — pre-seeded as a Server Component
+
+If error handling or loading UI needs customization, note it in the phase `goal` description but do NOT list these files. The Builder will read them and knows they exist.
+
 ### Critical rule: plan testable lib/ functions
 
 The Test Writer will write unit tests for pure functions in `lib/` files **before** the Builder implements them. For each `lib/` file in your plan, the `key_contents` must explicitly name the pure functions it will export (e.g. "exports `splitEvenly(amount, count)`, `formatCurrency(n)`"). Vague descriptions like "utility functions" are not enough — name the functions so the Test Writer knows what to test.
@@ -57,11 +68,28 @@ When localStorage is empty on first load, show 2–3 hardcoded seed items OR a p
 
 After specifying the MVP phases, produce an `upgrade_roadmap` — an ordered list of features that turn the MVP into a production app. These are NOT built now; the user approves each one interactively after the MVP is running.
 
-**Standard upgrade ordering (use this unless the architecture genuinely requires deviation):**
+**Standard upgrade ordering:**
+
+**Infrastructure (always include these first three, in order):**
 1. **Database Persistence** — replace localStorage with a real database (Drizzle + Postgres, or similar). Users can access their data from any device.
 2. **User Authentication** — add login/signup (Clerk, better-auth, or similar). Each user sees only their own data. Requires: Database Persistence.
 3. **Core API / Server Actions** — migrate data mutations from client-side localStorage to server actions or API routes backed by the database. Requires: Database Persistence.
-4. Additional features as appropriate (payments, email, file uploads, etc.).
+
+**Product features (always include 4–8, tailored to this specific app):**
+
+After the three infrastructure upgrades, add 4–8 product-specific features that a real product team would build next. Base these on the refined idea, target audience, and core problem — NOT on generic templates.
+
+Rules for product features:
+- Name them from the user's perspective, not the engineer's (e.g. "Expense Charts", not "Add Recharts dependency")
+- Each must add real user value that advances the core product promise
+- Include a mix of complexity: some quick wins (low), some meaty features (medium/high)
+- Most product features should `requires: ["Database Persistence", "User Authentication"]` — since they need per-user data
+- For a bill-splitting app: Uneven Splits, Group Invitations, Expense Categories, Payment Reminders, Charts & Analytics, Recurring Expenses, CSV Export
+- For a task manager: Labels & Filters, Due Date Reminders, Recurring Tasks, Team Sharing, Productivity Charts
+- For an inventory app: Barcode Scanning, Low-stock Alerts, Supplier Management, Export Reports
+- Invent the right 4–8 for THIS app — do not copy from examples above unless they genuinely fit
+
+Do not add infrastructure features disguised as product features (e.g. "Add Postgres" is infrastructure, not a product feature).
 
 For each `UpgradeFeature`:
 - **feature_name** — short, clear name (e.g. "Database Persistence").

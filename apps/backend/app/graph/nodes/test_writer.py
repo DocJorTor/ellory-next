@@ -17,6 +17,7 @@ from app.core.llm import get_builder_chat_model
 from app.core.logger import log_node_end, log_node_start, logger
 from app.graph.prompts import load_prompt
 from app.graph.state import ElloryState
+from app.services.git_service import git_commit_push
 from app.tools.fs import fs_tools_for
 from app.tools.shell import shell_tool_for
 from app.tools.workspace import Workspace
@@ -179,7 +180,7 @@ async def test_writer_node(state: ElloryState) -> dict:
         test_files=len(summary["files_written"]),
     )
 
-    return {
+    out: dict = {
         "test_log": [
             {
                 "type": "mvp_tests",
@@ -189,3 +190,12 @@ async def test_writer_node(state: ElloryState) -> dict:
             }
         ]
     }
+
+    github_repo: str | None = state.get("github_repo")
+    n_files = len(summary["files_written"])
+    commit_msg = f"tests: TDD red phase — {n_files} test file{'s' if n_files != 1 else ''}"
+    record = await git_commit_push(workspace, commit_msg, NODE, github_repo)
+    if record:
+        out["git_commits"] = [record]
+
+    return out

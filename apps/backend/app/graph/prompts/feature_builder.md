@@ -42,6 +42,7 @@ Follow the Design Brief's `anti_patterns`, `layout_patterns`, and `required_shad
 - Replace `useLocalStorage` hooks for the affected data types with real server actions or route handlers.
 - Seed the database if needed so the app isn't empty after migration.
 - Wire the ORM adapter to the auth library if both are being added in the same pass.
+- **NEVER hardcode a database URL, API key, or secret in any source file.** Every credential must be read via `process.env.VARIABLE_NAME`. Write `.env.example` with placeholder values and instructions (e.g. `DATABASE_URL=postgresql://user:pass@host/db  # get from your Neon dashboard`). The actual `.env` or `.env.local` is never committed.
 
 ### TDD: unit tests exist before you start
 

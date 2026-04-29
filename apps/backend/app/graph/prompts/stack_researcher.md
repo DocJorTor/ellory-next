@@ -46,9 +46,11 @@ Skip this if all API calls are Next.js Route Handlers served from the same origi
 
 ## What NOT to query
 
-- Do NOT re-query libraries the first researcher already covered adequately (Next.js, Tailwind, shadcn) unless the implementation plan reveals a specific pattern that wasn't covered.
+- Do NOT query general "what is X" docs — focus on specific implementation patterns.
 - Do NOT query things unrelated to the decided stack.
 - Do NOT query more than 6 libraries — be selective.
+
+**Always include at least one Next.js App Router query.** Next.js 16 has breaking changes from training data. Query for the specific patterns your phase will need — error boundaries, App Router conventions, server/client component boundaries, etc. Do not assume this was covered adequately by the first researcher.
 
 ## Format
 

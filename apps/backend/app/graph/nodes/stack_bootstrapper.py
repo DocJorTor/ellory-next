@@ -9,12 +9,20 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 from typing import Any
 
 from app.core.logger import log_node_end, log_node_start, logger
+from app.core.settings import get_settings
 from app.graph.state import ElloryState
 from app.tools.shell import ShellToolError, run_shell
 from app.tools.workspace import Workspace
+
+# The canonical AGENTS.md template lives alongside the other prompts so edits
+# to stack rules only need to happen in one place.
+_AGENTS_MD_TEMPLATE = (
+    Path(__file__).parent.parent / "prompts" / "agents_workspace.md"
+).read_text(encoding="utf-8")
 
 NODE = "stack_bootstrapper"
 
@@ -118,6 +126,124 @@ export default nextConfig;
         log.append(_err_entry("patch_next_config", ["write", "next.config.ts"], exc))
         logger.warning(f"stack_bootstrapper.patch_next_config: {exc} (non-fatal)")
 
+    # 2c. Write AGENTS.md — the canonical stack rules all agents reference.
+    #     create-next-app generates a stub; overwrite it with our comprehensive template.
+    try:
+        (workspace.root / "AGENTS.md").write_text(_AGENTS_MD_TEMPLATE, encoding="utf-8")
+        log.append({
+            "step": "write_agents_md",
+            "cmd": ["write", "AGENTS.md"],
+            "exit_code": 0,
+            "stdout": "Stack rules written to AGENTS.md",
+            "stderr": "",
+        })
+    except Exception as exc:
+        log.append(_err_entry("write_agents_md", ["write", "AGENTS.md"], exc))
+        logger.warning(f"stack_bootstrapper.write_agents_md: {exc} (non-fatal)")
+
+    # 2d. Seed framework-required files that have strict Next.js constraints.
+    #     These are written now so the builder never regenerates them from scratch
+    #     with incorrect imports. The builder may read and ENHANCE error.tsx and
+    #     not-found.tsx, but MUST NOT overwrite global-error.tsx with shadcn imports.
+    _FRAMEWORK_FILES: dict[str, str] = {
+        "app/global-error.tsx": """\
+"use client";
+
+// global-error.tsx renders OUTSIDE the root layout — no Providers, no shadcn.
+// Only plain HTML and inline styles are allowed here.
+export default function GlobalError({
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
+  return (
+    <html>
+      <body
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          minHeight: "100vh",
+          fontFamily: "system-ui, sans-serif",
+          background: "#0a0a0a",
+          color: "#ededed",
+          gap: "1rem",
+        }}
+      >
+        <h2 style={{ margin: 0 }}>Something went wrong</h2>
+        <button
+          onClick={reset}
+          style={{
+            padding: "0.5rem 1.25rem",
+            background: "#ededed",
+            color: "#0a0a0a",
+            border: "none",
+            borderRadius: "6px",
+            cursor: "pointer",
+            fontSize: "0.875rem",
+          }}
+        >
+          Try again
+        </button>
+      </body>
+    </html>
+  );
+}
+""",
+        "app/loading.tsx": """\
+// loading.tsx is a Server Component — no "use client" directive needed.
+export default function Loading() {
+  return (
+    <div className="flex min-h-[200px] items-center justify-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-4 border-muted border-t-foreground" />
+    </div>
+  );
+}
+""",
+        "app/not-found.tsx": """\
+import Link from "next/link";
+
+// not-found.tsx is a Server Component — no "use client" directive needed.
+export default function NotFound() {
+  return (
+    <div className="flex min-h-[50vh] flex-col items-center justify-center gap-4 text-center">
+      <h2 className="text-2xl font-semibold">Page not found</h2>
+      <p className="text-muted-foreground">
+        The page you are looking for does not exist.
+      </p>
+      <Link
+        href="/"
+        className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90"
+      >
+        Go home
+      </Link>
+    </div>
+  );
+}
+""",
+    }
+    app_dir = workspace.root / "app"
+    app_dir.mkdir(exist_ok=True)
+    seeded: list[str] = []
+    for rel_path, content in _FRAMEWORK_FILES.items():
+        try:
+            dest = workspace.root / rel_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(content, encoding="utf-8")
+            seeded.append(rel_path)
+        except Exception as exc:
+            logger.warning(f"stack_bootstrapper.seed_framework_files: {rel_path}: {exc}")
+    if seeded:
+        log.append({
+            "step": "seed_framework_files",
+            "cmd": ["write", *seeded],
+            "exit_code": 0,
+            "stdout": f"Seeded {len(seeded)} framework files: {', '.join(seeded)}",
+            "stderr": "",
+        })
+
     # 3. shadcn init — sets up components.json + lib/utils.ts inside the generated project.
     shadcn_cmd = ["pnpm", "dlx", "shadcn@latest", "init", "--yes", "--defaults"]
     try:
@@ -163,7 +289,48 @@ export default nextConfig;
             log.append(_err_entry("shadcn_components", add_cmd, exc))
             logger.warning(f"stack_bootstrapper.shadcn_components: {exc} (non-fatal)")
 
-    # 4. Install Vitest for TDD unit tests.
+    # 3c. Seed app/error.tsx after shadcn init so the Button import path is established.
+    #     error.tsx CAN use shadcn because it renders within the root layout (Providers available).
+    error_tsx_content = """\
+"use client";
+
+import { useEffect } from "react";
+import { Button } from "@/components/ui/button";
+
+export default function Error({
+  error,
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
+  useEffect(() => {
+    console.error(error);
+  }, [error]);
+
+  return (
+    <div className="flex flex-col items-start gap-4 p-6">
+      <h2 className="text-xl font-semibold">Something went wrong</h2>
+      <Button variant="outline" onClick={reset}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+"""
+    try:
+        error_tsx_path = workspace.root / "app" / "error.tsx"
+        error_tsx_path.write_text(error_tsx_content, encoding="utf-8")
+        log.append({
+            "step": "seed_error_tsx",
+            "cmd": ["write", "app/error.tsx"],
+            "exit_code": 0,
+            "stdout": "Seeded app/error.tsx with shadcn Button",
+            "stderr": "",
+        })
+    except Exception as exc:
+        log.append(_err_entry("seed_error_tsx", ["write", "app/error.tsx"], exc))
+        logger.warning(f"stack_bootstrapper.seed_error_tsx: {exc} (non-fatal)")
     vitest_cmd = ["pnpm", "add", "-D", "vitest"]
     try:
         result = await run_shell(vitest_cmd, workspace, timeout_s=120)
@@ -234,5 +401,54 @@ export default defineConfig({
         except (ShellToolError, Exception) as exc:
             log.append(_err_entry("inventory", cmd, exc))
 
+    # 6. Git init + initial commit + push to GitHub (if configured).
+    git_commits: list[dict] = []
+    github_repo: str | None = state.get("github_repo")
+    settings = get_settings()
+
+    try:
+        for cmd in (
+            ["git", "init", "-b", "main"],
+            ["git", "config", "user.name", "Ellory"],
+            ["git", "config", "user.email", "ellory@ellory.dev"],
+        ):
+            r = await run_shell(cmd, workspace, timeout_s=30)
+            log.append(_entry("git_init", r))
+
+        await run_shell(["git", "add", "-A"], workspace, timeout_s=30)
+        commit_msg = "chore: initial scaffold — Next.js 16, shadcn/ui, vitest"
+        r = await run_shell(
+            ["git", "commit", "-m", commit_msg], workspace, timeout_s=30
+        )
+        log.append(_entry("git_commit", r))
+
+        if github_repo and settings.github_token:
+            remote_url = (
+                f"https://{settings.github_token}@github.com/{github_repo}.git"
+            )
+            await run_shell(
+                ["git", "remote", "add", "origin", remote_url], workspace, timeout_s=10
+            )
+            push_r = await run_shell(
+                ["git", "push", "-u", "origin", "main"], workspace, timeout_s=120
+            )
+            log.append(_entry("git_push", push_r))
+
+            sha_r = await run_shell(["git", "rev-parse", "HEAD"], workspace, timeout_s=10)
+            sha = sha_r["stdout"].strip()[:40] if sha_r["exit_code"] == 0 else ""
+            git_commits.append({
+                "sha": sha[:7] if sha else "",
+                "message": commit_msg,
+                "url": f"https://github.com/{github_repo}/commit/{sha}" if sha else "",
+                "node": NODE,
+                "ts": int(time.time()),
+            })
+    except (ShellToolError, Exception) as exc:
+        logger.warning(f"{NODE}: git setup failed (non-fatal): {exc}")
+        log.append(_err_entry("git_init", ["git", "..."], exc))
+
     log_node_end(NODE, thread_id, duration=time.monotonic() - started, steps=len(log))
-    return {"bootstrap_log": log}
+    out: dict = {"bootstrap_log": log}
+    if git_commits:
+        out["git_commits"] = git_commits
+    return out

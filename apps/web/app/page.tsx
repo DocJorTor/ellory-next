@@ -1,1360 +1,1134 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRef, useState } from "react";
-import { streamCheckpoint, streamGenerate } from "@/lib/sse";
-import type {
-  ArchitectureProposal,
-  BootstrapStep,
-  BuildPhase,
-  CheckpointPayload,
-  CodeReviewEntry,
-  CriticReview,
-  Decision,
-  DesignBrief,
-  FixerPass,
-  ImplementationPlan,
-  RefinedIdea,
-  ResearchNote,
-  SetupDocs,
-  TestLogEntry,
-  UpgradeFeature,
-  UpgradeHistoryEntry,
-} from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { cn } from "@/lib/utils";
+  type RefinedIdea,
+  type Decision,
+  type ResearchNote,
+  type ArchitectureProposal,
+  type CriticReview,
+  type ImplementationPlan,
+  type DesignBrief,
+  type BootstrapStep,
+  type TestLogEntry,
+  type BuildPhase,
+  type FixerPass,
+  type CodeReviewEntry,
+  type SetupDocs,
+  type CheckpointPayload,
+} from "@/lib/api";
+import { streamGenerate, streamCheckpoint } from "@/lib/sse";
 
-type NodeState = "pending" | "running" | "done" | "failed";
+type AgentId =
+  | "user"
+  | "ceo"
+  | "decision_engine"
+  | "researcher"
+  | "architect"
+  | "critic"
+  | "planner"
+  | "github_setup"
+  | "stack_researcher"
+  | "design_director"
+  | "stack_bootstrapper"
+  | "test_writer"
+  | "agentic_builder"
+  | "consistency_fixer"
+  | "code_reviewer"
+  | "docs_writer"
+  | "product_manager"
+  | "feature_test_writer"
+  | "feature_builder"
+  | "github"
+  | "system";
 
-type TimelineRow = {
-  id: string;
-  label: string;
-  state: NodeState;
+type AgentPersona = {
+  name: string;
+  role: string;
+  initials: string;
+  color: string;
 };
 
-function baseTimeline(): TimelineRow[] {
-  return [
-    { id: "ceo", label: "CEO", state: "pending" },
-    { id: "decision_engine_1", label: "Decision 1", state: "pending" },
-    { id: "decision_engine_2", label: "Decision 2", state: "pending" },
-    { id: "decision_engine_3", label: "Decision 3", state: "pending" },
-    { id: "researcher", label: "Researcher (Context7)", state: "pending" },
-    { id: "architect_1", label: "Architect", state: "pending" },
-    { id: "critic_1", label: "Critic", state: "pending" },
-    { id: "planner", label: "Planner", state: "pending" },
-    { id: "stack_researcher", label: "Stack Researcher", state: "pending" },
-    { id: "design_director", label: "Design Director", state: "pending" },
-    { id: "stack_bootstrapper", label: "Stack Bootstrapper", state: "pending" },
-    { id: "test_writer", label: "Test Writer", state: "pending" },
-    { id: "agentic_builder", label: "Agentic Builder", state: "pending" },
-    { id: "consistency_fixer", label: "Consistency Fixer", state: "pending" },
-    { id: "code_reviewer", label: "Code Reviewer", state: "pending" },
-    { id: "docs_writer", label: "Docs Writer", state: "pending" },
-  ];
+const PERSONAS: Record<AgentId, AgentPersona> = {
+  user: { name: "You", role: "Founder", initials: "U", color: "bg-violet-500" },
+  ceo: { name: "Ellory", role: "CEO", initials: "El", color: "bg-blue-600" },
+  decision_engine: { name: "CTO", role: "CTO", initials: "CT", color: "bg-cyan-600" },
+  researcher: { name: "Research Lead", role: "Research Lead", initials: "RL", color: "bg-teal-600" },
+  architect: { name: "Lead Architect", role: "Lead Architect", initials: "LA", color: "bg-orange-500" },
+  critic: { name: "Principal Eng", role: "Principal Eng", initials: "PE", color: "bg-rose-600" },
+  planner: { name: "Eng Manager", role: "Eng Manager", initials: "EM", color: "bg-amber-500" },
+  stack_researcher: { name: "Research Lead", role: "Research Lead", initials: "RL", color: "bg-teal-600" },
+  design_director: { name: "Design Lead", role: "Design Lead", initials: "DL", color: "bg-pink-500" },
+  stack_bootstrapper: { name: "DevOps", role: "DevOps", initials: "DO", color: "bg-slate-500" },
+  test_writer: { name: "QA Lead", role: "QA Lead", initials: "QA", color: "bg-lime-600" },
+  agentic_builder: { name: "Senior Engineer", role: "Senior Engineer", initials: "SE", color: "bg-indigo-600" },
+  consistency_fixer: { name: "CI/CD", role: "CI/CD", initials: "CI", color: "bg-zinc-500" },
+  code_reviewer: { name: "Staff Engineer", role: "Staff Engineer", initials: "St", color: "bg-purple-600" },
+  docs_writer: { name: "Tech Writer", role: "Tech Writer", initials: "TW", color: "bg-emerald-600" },
+  product_manager: { name: "Product Manager", role: "Product Manager", initials: "PM", color: "bg-yellow-600" },
+  feature_test_writer: { name: "QA Lead", role: "QA Lead", initials: "QA", color: "bg-lime-600" },
+  feature_builder: { name: "Senior Engineer", role: "Senior Engineer", initials: "SE", color: "bg-indigo-600" },
+  github_setup: { name: "GitHub", role: "Version Control", initials: "GH", color: "bg-gray-800" },
+  github: { name: "GitHub", role: "Version Control", initials: "GH", color: "bg-gray-800" },
+  system: { name: "Ellory", role: "", initials: "E", color: "bg-gray-500" },
+};
+
+type MsgText = { type: "text"; text: string };
+type MsgRefinedIdea = { type: "refined_idea"; data: RefinedIdea };
+type MsgDecision = { type: "decision"; data: Decision; index: number };
+type MsgResearch = { type: "research"; notes: ResearchNote[] };
+type MsgArchitecture = { type: "architecture"; data: ArchitectureProposal; revision: number };
+type MsgCriticReview = { type: "critic_review"; data: CriticReview; revision: number };
+type MsgPlan = { type: "plan"; data: ImplementationPlan };
+type MsgDesignBrief = { type: "design_brief"; data: DesignBrief };
+type MsgBootstrap = { type: "bootstrap"; steps: BootstrapStep[] };
+type MsgTestLog = { type: "test_log"; entry: TestLogEntry };
+type MsgBuildPhases = { type: "build_phases"; phases: BuildPhase[] };
+type MsgFixer = { type: "fixer"; passes: FixerPass[] };
+type MsgCodeReview = { type: "code_review"; data: CodeReviewEntry };
+type MsgSetupDocs = { type: "setup_docs"; data: SetupDocs };
+type MsgCheckpoint = { type: "checkpoint"; data: CheckpointPayload };
+type MsgUpgrade = { type: "upgrade"; feature: string; summary: string };
+type MsgGitHubRepo = { type: "github_repo"; repo_url: string; project_url: string };
+type MsgGitCommit = { type: "git_commit"; sha: string; message: string; url: string };
+type MsgTyping = { type: "typing" };
+
+type MessageContent =
+  | MsgText
+  | MsgRefinedIdea
+  | MsgDecision
+  | MsgResearch
+  | MsgArchitecture
+  | MsgCriticReview
+  | MsgPlan
+  | MsgDesignBrief
+  | MsgBootstrap
+  | MsgTestLog
+  | MsgBuildPhases
+  | MsgFixer
+  | MsgCodeReview
+  | MsgSetupDocs
+  | MsgCheckpoint
+  | MsgUpgrade
+  | MsgGitHubRepo
+  | MsgGitCommit
+  | MsgTyping;
+
+type ChatMessage = {
+  id: string;
+  agentId: AgentId;
+  content: MessageContent;
+  ts: number;
+};
+
+function formatTime(ts: number) {
+  return new Date(ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-export default function Home() {
+function RefinedIdeaContent({ data }: { data: RefinedIdea }) {
+  return (
+    <div className="space-y-1 text-sm">
+      <p>I&apos;ve refined the idea. Here&apos;s what we&apos;re building:</p>
+      <p className="font-semibold mt-2">{data.title}</p>
+      <p>{data.core_problem}</p>
+      <p className="mt-1"><span className="font-medium">Audience:</span> {data.target_audience}</p>
+      <p><span className="font-medium">Scope:</span> {data.scope}</p>
+      {data.key_risks.length > 0 && (
+        <p className="text-muted-foreground text-xs">Risks: {data.key_risks.join(", ")}</p>
+      )}
+    </div>
+  );
+}
+
+function DecisionContent({ data, index }: { data: Decision; index: number }) {
+  return (
+    <div className="space-y-1 text-sm">
+      <p className="font-medium">Decision #{index}: {data.question}?</p>
+      <p>→ Chose <span className="font-semibold">{data.chosen}</span></p>
+      <p className="text-muted-foreground">{data.rationale}</p>
+      {data.tradeoffs.length > 0 && (
+        <p className="text-xs text-muted-foreground">Tradeoffs: {data.tradeoffs.join(", ")}</p>
+      )}
+    </div>
+  );
+}
+
+function ResearchContent({ notes }: { notes: ResearchNote[] }) {
+  return (
+    <p className="text-sm">
+      Pulled fresh documentation for {notes.length} {notes.length === 1 ? "library" : "libraries"}: {notes.map((n) => n.library).join(", ")}
+    </p>
+  );
+}
+
+function ArchitectureContent({ data, revision }: { data: ArchitectureProposal; revision: number }) {
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="font-medium">Architecture proposal (revision {revision}):</p>
+      <p>{data.summary}</p>
+      <details className="mt-1">
+        <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">Components &amp; data model</summary>
+        <div className="mt-2 space-y-3 pl-2 border-l border-border">
+          <div>
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Components</p>
+            <ul className="space-y-1">
+              {data.components.map((c, i) => (
+                <li key={i} className="text-xs"><span className="font-medium">{c.name}</span> — {c.responsibility}</li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Data model</p>
+            <p className="text-xs">{data.data_model.map((e) => e.name).join(", ")}</p>
+          </div>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function CriticReviewContent({ data, revision }: { data: CriticReview; revision: number }) {
+  const scoreColor =
+    data.score >= 8
+      ? "bg-green-500/20 text-green-700 dark:text-green-400"
+      : data.score >= 5
+      ? "bg-amber-500/20 text-amber-700 dark:text-amber-400"
+      : "bg-red-500/20 text-red-700 dark:text-red-400";
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="flex items-center gap-2">
+        <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold", scoreColor)}>{data.score}/10</span>
+        <span className="text-xs text-muted-foreground">revision {revision}</span>
+      </div>
+      {data.approved ? (
+        <p className="font-medium">Architecture approved ✓</p>
+      ) : (
+        <div className="space-y-2">
+          {data.weaknesses.length > 0 && (
+            <div>
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Weaknesses</p>
+              <ul className="mt-1 space-y-0.5">
+                {data.weaknesses.map((w, i) => <li key={i} className="text-xs">• {w}</li>)}
+              </ul>
+            </div>
+          )}
+          {data.required_revisions.length > 0 && (
+            <div>
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Required revisions</p>
+              <ul className="mt-1 space-y-0.5">
+                {data.required_revisions.map((r, i) => <li key={i} className="text-xs">• {r}</li>)}
+              </ul>
+            </div>
+          )}
+          <p className="text-muted-foreground text-xs">@Lead Architect please address the above</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlanContent({ data }: { data: ImplementationPlan }) {
+  const phaseNames = data.phases.map((p) => p.name).join(", ");
+  return (
+    <div className="space-y-1 text-sm">
+      <p>Implementation plan ready:</p>
+      <p>MVP: {data.phases.length} {data.phases.length === 1 ? "phase" : "phases"} → {phaseNames}</p>
+      {data.upgrade_roadmap.length > 0 && (
+        <p className="text-muted-foreground text-xs">Upgrade roadmap: {data.upgrade_roadmap.map((f) => f.feature_name).join(", ")}</p>
+      )}
+    </div>
+  );
+}
+
+function DesignBriefContent({ data }: { data: DesignBrief }) {
+  return (
+    <div className="space-y-1 text-sm">
+      <p>{data.direction_summary}</p>
+      {data.required_shadcn_components.length > 0 && (
+        <p className="text-xs">
+          Installing:{" "}
+          {data.required_shadcn_components.map((c, i) => (
+            <span key={i}>
+              <code className="text-xs bg-muted px-1 rounded">{c}</code>
+              {i < data.required_shadcn_components.length - 1 ? " " : ""}
+            </span>
+          ))}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function BootstrapContent({ steps }: { steps: BootstrapStep[] }) {
+  return (
+    <div className="text-sm space-y-1">
+      <p>Scaffolded the workspace. {steps.length} {steps.length === 1 ? "step" : "steps"} completed.</p>
+      <details>
+        <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">View steps</summary>
+        <div className="mt-2 space-y-1 pl-2 border-l border-border">
+          {steps.map((s, i) => (
+            <div key={i} className="text-xs">
+              <span className="font-medium">{s.step}</span> — <code className="bg-muted px-1 rounded">{s.cmd.join(" ")}</code> exit {s.exit_code}
+            </div>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function TestLogContent({ entry }: { entry: TestLogEntry }) {
+  return (
+    <div className="text-sm space-y-1">
+      <p>Written {entry.files_written.length} test file{entry.files_written.length !== 1 ? "s" : ""} covering the core business logic:</p>
+      <ul className="space-y-0.5">
+        {entry.files_written.map((f, i) => (
+          <li key={i} className="text-xs font-mono text-muted-foreground">• {f}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function BuildPhasesContent({ phases }: { phases: BuildPhase[] }) {
+  const totalFiles = phases.reduce((acc, p) => acc + p.files_written.length, 0);
+  return (
+    <div className="text-sm space-y-1">
+      <details>
+        <summary className="cursor-pointer font-medium">
+          Built the MVP in {phases.length} {phases.length === 1 ? "phase" : "phases"} — {totalFiles} files written total
+        </summary>
+        <div className="mt-2 space-y-2 pl-2 border-l border-border">
+          {phases.map((p, i) => (
+            <div key={i} className="text-xs">
+              <p className="font-medium">{p.phase} ({p.files_written.length}f, {p.message_count}s, {p.duration_s.toFixed(1)}s)</p>
+              {p.files_written.length > 0 && (
+                <ul className="mt-0.5 space-y-0.5">
+                  {p.files_written.map((f, j) => <li key={j} className="font-mono text-muted-foreground">• {f}</li>)}
+                </ul>
+              )}
+            </div>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function FixerContent({ passes }: { passes: FixerPass[] }) {
+  if (passes.length === 0) return <p className="text-sm">No fixer passes.</p>;
+  const last = passes[passes.length - 1]!;
+  const allClean = passes.length === 1 && last.status === "clean";
+  if (allClean) {
+    return <p className="text-sm">All clean — tsc ✓  lint ✓  tests ✓  build ✓</p>;
+  }
+  const hasIssues = passes.some(
+    (p) => !p.typecheck_passing || !p.lint_passing || !p.tests_passing || !p.build_passing,
+  );
+  return (
+    <div className="text-sm space-y-1">
+      <p>
+        {passes.length} {passes.length === 1 ? "pass" : "passes"} — final: tsc {last.typecheck_passing ? "✓" : "✗"}  lint {last.lint_passing ? "✓" : "✗"}  tests {last.tests_passing ? "✓" : "✗"}  build {last.build_passing ? "✓" : "✗"}
+      </p>
+      {hasIssues && (
+        <details>
+          <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">Details</summary>
+          <div className="mt-2 space-y-1 pl-2 border-l border-border">
+            {passes.map((p, i) => (
+              <div key={i} className="text-xs">
+                Pass {p.pass}: {p.status} — tsc {p.typecheck_passing ? "✓" : "✗"} lint {p.lint_passing ? "✓" : "✗"} tests {p.tests_passing ? "✓" : "✗"} build {p.build_passing ? "✓" : "✗"}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function CodeReviewContent({ data }: { data: CodeReviewEntry }) {
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="font-medium">{data.score}/10 — {data.approved ? "Approved ✓" : "Revision required"}</p>
+      <p className="text-muted-foreground text-sm">{data.summary}</p>
+      {data.security_concerns.length > 0 && (
+        <div>
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Security concerns</p>
+          <ul className="mt-1 space-y-0.5">{data.security_concerns.map((c, i) => <li key={i} className="text-xs">• {c}</li>)}</ul>
+        </div>
+      )}
+      {data.startup_blockers.length > 0 && (
+        <div>
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Startup blockers</p>
+          <ul className="mt-1 space-y-0.5">{data.startup_blockers.map((c, i) => <li key={i} className="text-xs">• {c}</li>)}</ul>
+        </div>
+      )}
+      {data.required_fixes.length > 0 && (
+        <div>
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Required fixes</p>
+          <ul className="mt-1 space-y-0.5">{data.required_fixes.map((c, i) => <li key={i} className="text-xs">• {c}</li>)}</ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SetupDocsContent({ data }: { data: SetupDocs }) {
+  return (
+    <div className="space-y-1 text-sm">
+      <p>README and docker-compose written to workspace.</p>
+      {data.readme && (
+        <details>
+          <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">View README</summary>
+          <pre className="mt-2 text-xs font-mono bg-muted p-2 rounded overflow-y-auto max-h-64 whitespace-pre-wrap">{data.readme}</pre>
+        </details>
+      )}
+    </div>
+  );
+}
+
+type CheckpointProps = {
+  data: CheckpointPayload;
+  onBuild: (featureName: string, description?: string) => void;
+  onStop: () => void;
+};
+
+function CheckpointContent({ data, onBuild, onStop }: CheckpointProps) {
+  const [customName, setCustomName] = useState("");
+  const [customDesc, setCustomDesc] = useState("");
+
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="font-medium">MVP is live! Choose what to build next:</p>
+      {data.eligible_features.length > 0 && (
+        <div className="space-y-2">
+          {data.eligible_features.map((f, i) => {
+            const complexityColor =
+              f.complexity === "low"
+                ? "bg-green-500/20 text-green-700 dark:text-green-400"
+                : f.complexity === "medium"
+                ? "bg-amber-500/20 text-amber-700 dark:text-amber-400"
+                : "bg-red-500/20 text-red-700 dark:text-red-400";
+            return (
+              <div key={i} className="border border-border rounded-md p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-sm">{f.feature_name}</span>
+                  <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", complexityColor)}>{f.complexity}</span>
+                </div>
+                <p className="text-xs text-muted-foreground">{f.description}</p>
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => onBuild(f.feature_name)}>Build</Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {data.completed.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">Completed</p>
+          {data.completed.map((f, i) => (
+            <p key={i} className="text-xs text-muted-foreground">✓ {f.feature_name}</p>
+          ))}
+        </div>
+      )}
+      <div className="border border-border rounded-md p-3 space-y-2">
+        <p className="text-xs font-medium">Custom feature</p>
+        <div className="space-y-1">
+          <Label className="text-xs">Name</Label>
+          <Input className="h-7 text-xs" value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder="Feature name" />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Description (optional)</Label>
+          <Input className="h-7 text-xs" value={customDesc} onChange={(e) => setCustomDesc(e.target.value)} placeholder="What should it do?" />
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 text-xs"
+          disabled={!customName.trim()}
+          onClick={() => {
+            if (customName.trim()) onBuild(customName.trim(), customDesc.trim() || undefined);
+          }}
+        >
+          Build custom
+        </Button>
+      </div>
+      <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground" onClick={onStop}>Stop here</Button>
+    </div>
+  );
+}
+
+function UpgradeContent({ feature, summary }: { feature: string; summary: string }) {
+  return (
+    <p className="text-sm">
+      <span className="font-semibold">{feature}</span> shipped! {summary.slice(0, 200)}
+    </p>
+  );
+}
+
+function GitHubRepoContent({ repo_url, project_url }: { repo_url: string; project_url: string }) {
+  return (
+    <div className="text-sm flex flex-wrap items-center gap-3">
+      <span>Repository created.</span>
+      <a href={repo_url} target="_blank" rel="noreferrer" className="text-primary hover:underline font-mono text-xs">
+        {repo_url.replace("https://github.com/", "")} ↗
+      </a>
+      {project_url && (
+        <a href={project_url} target="_blank" rel="noreferrer" className="text-primary hover:underline text-xs">
+          Project board ↗
+        </a>
+      )}
+    </div>
+  );
+}
+
+function GitCommitContent({ sha, message, url }: { sha: string; message: string; url: string }) {
+  return (
+    <p className="text-xs font-mono text-muted-foreground flex items-center gap-2">
+      <span className="text-green-600">↑</span>
+      <span className="text-foreground">{message}</span>
+      {sha && url ? (
+        <a href={url} target="_blank" rel="noreferrer" className="text-primary hover:underline ml-auto">
+          {sha}
+        </a>
+      ) : sha ? (
+        <span className="ml-auto opacity-60">{sha}</span>
+      ) : null}
+    </p>
+  );
+}
+
+function TypingIndicator() {
+  return (
+    <div className="flex items-center gap-1 py-1">
+      {([0, 150, 300] as const).map((delay, i) => (
+        <div
+          key={i}
+          className="w-2 h-2 rounded-full bg-muted-foreground animate-bounce"
+          style={{ animationDelay: `${delay}ms` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function MessageContentRenderer({
+  content,
+  onBuild,
+  onStop,
+}: {
+  content: MessageContent;
+  onBuild?: (featureName: string, description?: string) => void;
+  onStop?: () => void;
+}) {
+  switch (content.type) {
+    case "text":
+      return <p className="text-sm whitespace-pre-wrap">{content.text}</p>;
+    case "refined_idea":
+      return <RefinedIdeaContent data={content.data} />;
+    case "decision":
+      return <DecisionContent data={content.data} index={content.index} />;
+    case "research":
+      return <ResearchContent notes={content.notes} />;
+    case "architecture":
+      return <ArchitectureContent data={content.data} revision={content.revision} />;
+    case "critic_review":
+      return <CriticReviewContent data={content.data} revision={content.revision} />;
+    case "plan":
+      return <PlanContent data={content.data} />;
+    case "design_brief":
+      return <DesignBriefContent data={content.data} />;
+    case "bootstrap":
+      return <BootstrapContent steps={content.steps} />;
+    case "test_log":
+      return <TestLogContent entry={content.entry} />;
+    case "build_phases":
+      return <BuildPhasesContent phases={content.phases} />;
+    case "fixer":
+      return <FixerContent passes={content.passes} />;
+    case "code_review":
+      return <CodeReviewContent data={content.data} />;
+    case "setup_docs":
+      return <SetupDocsContent data={content.data} />;
+    case "checkpoint":
+      if (onBuild && onStop) {
+        return <CheckpointContent data={content.data} onBuild={onBuild} onStop={onStop} />;
+      }
+      return <p className="text-sm text-muted-foreground">MVP checkpoint</p>;
+    case "upgrade":
+      return <UpgradeContent feature={content.feature} summary={content.summary} />;
+    case "github_repo":
+      return <GitHubRepoContent repo_url={content.repo_url} project_url={content.project_url} />;
+    case "git_commit":
+      return <GitCommitContent sha={content.sha} message={content.message} url={content.url} />;
+    case "typing":
+      return <TypingIndicator />;
+    default:
+      return null;
+  }
+}
+
+type MessageBubbleProps = {
+  message: ChatMessage;
+  showAvatar: boolean;
+  onBuild?: (featureName: string, description?: string) => void;
+  onStop?: () => void;
+};
+
+function MessageBubble({ message, showAvatar, onBuild, onStop }: MessageBubbleProps) {
+  const persona = PERSONAS[message.agentId];
+  return (
+    <div className="group flex gap-3 px-4 py-1 hover:bg-muted/40 rounded-md">
+      <div className="w-8 flex-shrink-0">
+        {showAvatar && (
+          <div className={cn("w-8 h-8 rounded-md flex items-center justify-center text-white text-xs font-bold", persona.color)}>
+            {persona.initials}
+          </div>
+        )}
+      </div>
+      <div className="flex-1 min-w-0">
+        {showAvatar && (
+          <div className="flex items-baseline gap-2 mb-0.5">
+            <span className="text-sm font-semibold">{persona.name}</span>
+            {persona.role && <span className="text-xs text-muted-foreground">{persona.role}</span>}
+            <span className="ml-auto text-xs text-muted-foreground">{formatTime(message.ts)}</span>
+          </div>
+        )}
+        <MessageContentRenderer content={message.content} onBuild={onBuild} onStop={onStop} />
+      </div>
+    </div>
+  );
+}
+
+const SIDEBAR_AGENTS: AgentId[] = [
+  "ceo",
+  "decision_engine",
+  "researcher",
+  "architect",
+  "critic",
+  "planner",
+  "design_director",
+  "stack_bootstrapper",
+  "test_writer",
+  "agentic_builder",
+  "consistency_fixer",
+  "code_reviewer",
+  "docs_writer",
+  "product_manager",
+  "github",
+];
+
+export default function HomePage() {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [idea, setIdea] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [refined, setRefined] = useState<RefinedIdea | null>(null);
-  const [decisions, setDecisions] = useState<Decision[]>([]);
-  const [proposals, setProposals] = useState<ArchitectureProposal[]>([]);
-  const [reviews, setReviews] = useState<CriticReview[]>([]);
-  const [research, setResearch] = useState<ResearchNote[]>([]);
-  const [plan, setPlan] = useState<ImplementationPlan | null>(null);
-  const [designBrief, setDesignBrief] = useState<DesignBrief | null>(null);
-  const [bootstrapLog, setBootstrapLog] = useState<BootstrapStep[]>([]);
-  const [buildLog, setBuildLog] = useState<BuildPhase[]>([]);
-  const [fixerPasses, setFixerPasses] = useState<FixerPass[]>([]);
-  const [codeReviews, setCodeReviews] = useState<CodeReviewEntry[]>([]);
-  const [setupDocs, setSetupDocs] = useState<SetupDocs | null>(null);
-  const [testLog, setTestLog] = useState<TestLogEntry[]>([]);
   const [projectId, setProjectId] = useState<string | null>(null);
-  const [timeline, setTimeline] = useState<TimelineRow[]>(baseTimeline());
   const [checkpoint, setCheckpoint] = useState<CheckpointPayload | null>(null);
-  const [upgradeHistory, setUpgradeHistory] = useState<UpgradeHistoryEntry[]>([]);
-  const [customName, setCustomName] = useState("");
-  const [customDesc, setCustomDesc] = useState("");
+  const [typingAgents, setTypingAgents] = useState<Set<AgentId>>(new Set());
+  const msgCounterRef = useRef(0);
+  const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const buildPlanRef = useRef<ImplementationPlan | null>(null);
+  const buildPhasesCountRef = useRef(0);
+  const codeReviewCountRef = useRef(0);
+  const mvpCompleteRef = useRef(false);
 
-  function setRow(id: string, state: NodeState) {
-    setTimeline((prev) => prev.map((r) => (r.id === id ? { ...r, state } : r)));
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  function makeId(agentId: AgentId): string {
+    return `${agentId}_${++msgCounterRef.current}`;
   }
 
-  function insertBeforePlanner(row: TimelineRow) {
-    setTimeline((prev) => {
-      const idx = prev.findIndex((r) => r.id === "planner");
-      if (idx === -1) return [...prev, row];
-      const next = [...prev];
-      next.splice(idx, 0, row);
+  function push(agentId: AgentId, content: MessageContent) {
+    setMessages((prev) => [...prev, { id: makeId(agentId), agentId, content, ts: Date.now() }]);
+  }
+
+  function setTyping(agentId: AgentId) {
+    setTypingAgents((prev) => new Set([...prev, agentId]));
+    setMessages((prev) => {
+      const filtered = prev.filter((m) => !(m.agentId === agentId && m.content.type === "typing"));
+      return [...filtered, { id: makeId(agentId), agentId, content: { type: "typing" }, ts: Date.now() }];
+    });
+  }
+
+  function clearTyping(agentId: AgentId) {
+    setTypingAgents((prev) => {
+      const next = new Set(prev);
+      next.delete(agentId);
       return next;
     });
+    setMessages((prev) => prev.filter((m) => !(m.agentId === agentId && m.content.type === "typing")));
   }
 
-  function setLastTimelineStateOn(id: string, state: NodeState) {
-    setTimeline((prev) => prev.map((r) => (r.id === id ? { ...r, state } : r)));
+  function clearAllTyping() {
+    setTypingAgents(new Set());
+    setMessages((prev) => prev.filter((m) => m.content.type !== "typing"));
   }
 
-  function startNext(afterId: string | null) {
-    setTimeline((prev) => {
-      const rows = [...prev];
-      const afterIdx = afterId ? rows.findIndex((r) => r.id === afterId) : -1;
-      for (let i = afterIdx + 1; i < rows.length; i++) {
-        if (rows[i]!.state === "pending") {
-          rows[i] = { ...rows[i]!, state: "running" };
-          break;
+  function replaceCheckpointMsg(agentId: AgentId, newContent: MessageContent) {
+    setMessages((prev) => {
+      const idx = [...prev].reverse().findIndex((m) => m.agentId === agentId && m.content.type === "checkpoint");
+      if (idx === -1) return prev;
+      const realIdx = prev.length - 1 - idx;
+      const updated = [...prev];
+      updated[realIdx] = { ...updated[realIdx]!, content: newContent };
+      return updated;
+    });
+  }
+
+  async function handleSubmit() {
+    if (!idea.trim() || streaming) return;
+    setError(null);
+    setStreaming(true);
+    push("user", { type: "text", text: idea.trim() });
+    setTyping("ceo");
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    let architectIter = 0;
+    let decisionCount = 0;
+    buildPhasesCountRef.current = 0;
+    codeReviewCountRef.current = 0;
+    mvpCompleteRef.current = false;
+
+    try {
+      for await (const ev of streamGenerate(idea.trim(), controller.signal)) {
+        if (ev.event === "project") {
+          const parsed = JSON.parse(ev.data) as { project_id: string };
+          setProjectId(parsed.project_id);
+        } else if (ev.event === "node_update") {
+          const parsed = JSON.parse(ev.data) as { node: string; updates: Record<string, unknown> };
+          const { node, updates } = parsed;
+
+          // Any node can produce git commits — surface them inline
+          const newCommits = (updates as Record<string, unknown>).git_commits as Array<{sha: string; message: string; url: string}> | undefined;
+          if (newCommits?.length) {
+            for (const commit of newCommits) {
+              push("github", { type: "git_commit", sha: commit.sha, message: commit.message, url: commit.url });
+            }
+          }
+
+          if (node === "github_setup") {
+            if (updates.github_repo_url) {
+              push("github_setup", {
+                type: "github_repo",
+                repo_url: updates.github_repo_url as string,
+                project_url: (updates.github_project_url as string) ?? "",
+              });
+            }
+          } else if (node === "ceo") {
+            clearTyping("ceo");
+            push("ceo", { type: "refined_idea", data: updates.refined_idea as RefinedIdea });
+            setTyping("decision_engine");
+          } else if (node === "decision_engine") {
+            clearTyping("decision_engine");
+            const decisions = updates.decisions as Decision[];
+            decisionCount++;
+            push("decision_engine", { type: "decision", data: decisions[decisions.length - 1]!, index: decisionCount });
+            setTyping("decision_engine");
+          } else if (node === "researcher") {
+            clearTyping("decision_engine");
+            clearTyping("researcher");
+            push("researcher", { type: "research", notes: updates.research_notes as ResearchNote[] });
+            setTyping("architect");
+          } else if (node === "architect") {
+            clearTyping("architect");
+            const proposals = updates.architecture_proposals as ArchitectureProposal[];
+            architectIter++;
+            push("architect", { type: "architecture", data: proposals[proposals.length - 1]!, revision: architectIter });
+            setTyping("critic");
+          } else if (node === "critic") {
+            clearTyping("critic");
+            const reviews = updates.critic_reviews as CriticReview[];
+            const review = reviews[reviews.length - 1]!;
+            push("critic", { type: "critic_review", data: review, revision: architectIter });
+            if (!review.approved && architectIter < 3) {
+              setTyping("architect");
+            } else {
+              setTyping("planner");
+            }
+          } else if (node === "planner") {
+            clearTyping("planner");
+            buildPlanRef.current = updates.implementation_plan as ImplementationPlan;
+            push("planner", { type: "plan", data: updates.implementation_plan as ImplementationPlan });
+            setTyping("stack_researcher");
+          } else if (node === "stack_researcher") {
+            clearTyping("stack_researcher");
+            push("stack_researcher", { type: "text", text: "Deep-diving the full stack ecosystem. Ready." });
+            setTyping("design_director");
+          } else if (node === "design_director") {
+            clearTyping("design_director");
+            push("design_director", { type: "design_brief", data: updates.design_brief as DesignBrief });
+            setTyping("stack_bootstrapper");
+          } else if (node === "stack_bootstrapper") {
+            clearTyping("stack_bootstrapper");
+            push("stack_bootstrapper", { type: "bootstrap", steps: updates.bootstrap_log as BootstrapStep[] });
+            setTyping("test_writer");
+          } else if (node === "test_writer") {
+            clearTyping("test_writer");
+            const testEntries = updates.test_log as TestLogEntry[];
+            push("test_writer", { type: "test_log", entry: testEntries[testEntries.length - 1]! });
+            buildPhasesCountRef.current = 0;
+            const plan = buildPlanRef.current;
+            if (plan?.phases.length) {
+              push("agentic_builder", {
+                type: "text",
+                text: `Starting implementation — ${plan.phases.length} phase${plan.phases.length !== 1 ? "s" : ""} planned. Beginning "${plan.phases[0]!.name}"…`,
+              });
+            }
+            setTyping("agentic_builder");
+          } else if (node === "agentic_builder") {
+            clearTyping("agentic_builder");
+            const newPhases = updates.build_log as BuildPhase[];
+            const phase = newPhases[newPhases.length - 1]!;
+            const isFixPass = phase.phase.startsWith("[code-review-fix]");
+            if (isFixPass) {
+              push("agentic_builder", {
+                type: "text",
+                text: `Applied code review feedback — ${phase.files_written.length} ${phase.files_written.length === 1 ? "file" : "files"} updated.`,
+              });
+              setTyping("consistency_fixer");
+            } else {
+              buildPhasesCountRef.current += 1;
+              const phaseNum = buildPhasesCountRef.current;
+              const totalPhases = buildPlanRef.current?.phases.length ?? 0;
+              const isLast = totalPhases > 0 && phaseNum >= totalPhases;
+              const nextPhaseName = buildPlanRef.current?.phases[phaseNum]?.name;
+              const suffix = isLast
+                ? ""
+                : nextPhaseName
+                ? ` Moving to "${nextPhaseName}"…`
+                : "";
+              push("agentic_builder", {
+                type: "text",
+                text: `Phase ${phaseNum}${totalPhases ? `/${totalPhases}` : ""} — "${phase.phase}" complete — ${phase.files_written.length} ${phase.files_written.length === 1 ? "file" : "files"} written.${suffix}`,
+              });
+              if (isLast) {
+                setTyping("consistency_fixer");
+              } else {
+                setTyping("agentic_builder");
+              }
+            }
+          } else if (node === "consistency_fixer") {
+            clearTyping("agentic_builder");
+            clearTyping("consistency_fixer");
+            const newPasses = updates.fixer_passes as FixerPass[];
+            const lastPass = newPasses[newPasses.length - 1]!;
+            // Accumulate passes into existing fixer message, or create new one
+            setMessages((prev) => {
+              const lastFixerIdx = [...prev].reverse().findIndex(
+                (m) => m.agentId === "consistency_fixer" && m.content.type === "fixer",
+              );
+              if (lastFixerIdx === -1) {
+                return [
+                  ...prev,
+                  {
+                    id: makeId("consistency_fixer"),
+                    agentId: "consistency_fixer" as AgentId,
+                    content: { type: "fixer" as const, passes: newPasses },
+                    ts: Date.now(),
+                  },
+                ];
+              }
+              const realIdx = prev.length - 1 - lastFixerIdx;
+              const existing = prev[realIdx]!;
+              const existingPasses =
+                existing.content.type === "fixer" ? existing.content.passes : [];
+              const updated = [...prev];
+              updated[realIdx] = {
+                ...existing,
+                content: { type: "fixer" as const, passes: [...existingPasses, ...newPasses] },
+              };
+              return updated;
+            });
+            const isDone =
+              lastPass.status === "clean" ||
+              lastPass.status === "build_remaining" ||
+              lastPass.status === "diagnose_error" ||
+              lastPass.status === "agent_error";
+            if (isDone) {
+              const dest = mvpCompleteRef.current ? "product_manager" : "code_reviewer";
+              setTyping(dest);
+            } else {
+              setTyping("consistency_fixer");
+            }
+          } else if (node === "code_reviewer") {
+            clearTyping("code_reviewer");
+            const reviews = updates.code_reviews as CodeReviewEntry[];
+            const review = reviews[reviews.length - 1]!;
+            codeReviewCountRef.current += 1;
+            push("code_reviewer", { type: "code_review", data: review });
+            if (review.approved || codeReviewCountRef.current >= 3) {
+              setTyping("docs_writer");
+            } else {
+              push("code_reviewer", {
+                type: "text",
+                text: `Score is ${review.score}/10 — not ready to ship. Sending back to Senior Engineer to address the required fixes.`,
+              });
+              setTyping("agentic_builder");
+            }
+          } else if (node === "docs_writer") {
+            clearTyping("docs_writer");
+            mvpCompleteRef.current = true;
+            push("docs_writer", { type: "setup_docs", data: updates.setup_docs as SetupDocs });
+          }
+        } else if (ev.event === "checkpoint_pending") {
+          const cp = JSON.parse(ev.data) as CheckpointPayload;
+          clearAllTyping();
+          setCheckpoint(cp);
+          push("product_manager", { type: "checkpoint", data: cp });
+        } else if (ev.event === "done") {
+          clearAllTyping();
+        } else if (ev.event === "error") {
+          const parsed = JSON.parse(ev.data) as { error: string };
+          clearAllTyping();
+          setError(parsed.error);
         }
       }
-      return rows;
-    });
+    } catch (err) {
+      if (err instanceof Error && err.name !== "AbortError") {
+        clearAllTyping();
+        setError(err.message);
+      }
+    } finally {
+      setStreaming(false);
+      abortRef.current = null;
+    }
   }
 
   async function handleCheckpoint(featureName: string | null, description?: string) {
-    if (!projectId || !checkpoint) return;
+    if (!projectId) return;
+    if (featureName === null) {
+      replaceCheckpointMsg("product_manager", { type: "text", text: "Wrapping up. MVP shipped!" });
+      setCheckpoint(null);
+      return;
+    }
+    replaceCheckpointMsg("product_manager", { type: "text", text: `Building **${featureName}**...` });
     setCheckpoint(null);
-
-    if (featureName === null) return;
-
     setStreaming(true);
+    setTyping("feature_test_writer");
+
     const controller = new AbortController();
     abortRef.current = controller;
-
-    const rowBase = featureName.toLowerCase().replace(/\s+/g, "_");
-    const testRowId = `test_${rowBase}`;
-    const buildRowId = `build_${rowBase}`;
-    const fixRowId = `fix_${rowBase}`;
-    setTimeline((prev) => [
-      ...prev,
-      { id: testRowId, label: `Tests: ${featureName}`, state: "running" as NodeState },
-      { id: buildRowId, label: `Build: ${featureName}`, state: "pending" as NodeState },
-      { id: fixRowId, label: `Fix: ${featureName}`, state: "pending" as NodeState },
-    ]);
 
     try {
       for await (const ev of streamCheckpoint(projectId, featureName, description, controller.signal)) {
-        const payload = JSON.parse(ev.data) as Record<string, unknown>;
-        switch (ev.event) {
-          case "node_update": {
-            const node = payload.node as string;
-            const updates = payload.updates as Record<string, unknown>;
-            if (node === "feature_test_writer") {
-              setRow(testRowId, "done");
-              setRow(buildRowId, "running");
-              const newTests = updates.test_log as TestLogEntry[] | undefined;
-              if (Array.isArray(newTests) && newTests.length > 0) {
-                setTestLog((prev) => [...prev, ...newTests]);
-              }
-            } else if (node === "feature_builder") {
-              setRow(buildRowId, "done");
-              setRow(fixRowId, "running");
-              const newBuild = updates.build_log as BuildPhase[] | undefined;
-              if (Array.isArray(newBuild) && newBuild.length > 0) {
-                setBuildLog((prev) => [...prev, ...newBuild]);
-              }
-              const newUpgrade = updates.upgrade_history as UpgradeHistoryEntry[] | undefined;
-              if (Array.isArray(newUpgrade)) {
-                setUpgradeHistory((prev) => [...prev, ...newUpgrade]);
-              }
-            } else if (node === "consistency_fixer") {
-              setRow(fixRowId, "done");
-              const newFixer = updates.fixer_passes as FixerPass[] | undefined;
-              if (Array.isArray(newFixer) && newFixer.length > 0) {
-                setFixerPasses((prev) => [...prev, ...newFixer]);
-              }
+        if (ev.event === "node_update") {
+          const parsed = JSON.parse(ev.data) as { node: string; updates: Record<string, unknown> };
+          const { node, updates } = parsed;
+
+          const newCommits2 = (updates as Record<string, unknown>).git_commits as Array<{sha: string; message: string; url: string}> | undefined;
+          if (newCommits2?.length) {
+            for (const commit of newCommits2) {
+              push("github", { type: "git_commit", sha: commit.sha, message: commit.message, url: commit.url });
             }
-            break;
           }
-          case "checkpoint_pending": {
-            const cp = payload as unknown as CheckpointPayload;
-            setCheckpoint(cp);
-            break;
+
+          if (node === "feature_test_writer") {
+            clearTyping("feature_test_writer");
+            const featureTestEntries = updates.test_log as TestLogEntry[];
+            push("feature_test_writer", { type: "test_log", entry: featureTestEntries[featureTestEntries.length - 1]! });
+            setTyping("feature_builder");
+          } else if (node === "feature_builder") {
+            clearTyping("feature_builder");
+            const history = updates.upgrade_history as Array<{ feature_name: string; status: string }>;
+            const histEntry = history[history.length - 1]!;
+            const buildLog = updates.build_log as BuildPhase[] | undefined;
+            const finalSummary = buildLog?.[buildLog.length - 1]?.final_summary ?? "";
+            push("feature_builder", { type: "upgrade", feature: histEntry.feature_name, summary: finalSummary });
+            setTyping("consistency_fixer");
+          } else if (node === "consistency_fixer") {
+            clearTyping("consistency_fixer");
+            push("consistency_fixer", { type: "fixer", passes: updates.fixer_passes as FixerPass[] });
           }
-          case "done": {
-            const uh = payload.upgrade_history as UpgradeHistoryEntry[] | undefined;
-            if (uh && uh.length > 0) setUpgradeHistory(uh);
-            const tl = payload.test_log as TestLogEntry[] | undefined;
-            if (tl && tl.length > 0) setTestLog(tl);
-            break;
-          }
-          case "error": {
-            const msg = (payload.error as string) ?? "unknown error";
-            setError(msg);
-            setTimeline((prev) =>
-              prev.map((r) =>
-                (r.id === testRowId || r.id === buildRowId || r.id === fixRowId) && r.state !== "done"
-                  ? { ...r, state: "failed" as NodeState }
-                  : r,
-              ),
-            );
-            break;
-          }
+        } else if (ev.event === "checkpoint_pending") {
+          const cp = JSON.parse(ev.data) as CheckpointPayload;
+          clearAllTyping();
+          setCheckpoint(cp);
+          push("product_manager", { type: "checkpoint", data: cp });
+        } else if (ev.event === "done") {
+          clearAllTyping();
+        } else if (ev.event === "error") {
+          const parsed = JSON.parse(ev.data) as { error: string };
+          clearAllTyping();
+          setError(parsed.error);
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
+      if (err instanceof Error && err.name !== "AbortError") {
+        clearAllTyping();
+        setError(err.message);
+      }
     } finally {
       setStreaming(false);
       abortRef.current = null;
     }
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  function handleCancel() {
+    abortRef.current?.abort();
+  }
+
+  function handleReset() {
+    setMessages([]);
+    setIdea("");
     setError(null);
-    setRefined(null);
-    setDecisions([]);
-    setProposals([]);
-    setReviews([]);
-    setResearch([]);
-    setPlan(null);
-    setDesignBrief(null);
-    setBootstrapLog([]);
-    setTestLog([]);
-    setBuildLog([]);
-    setFixerPasses([]);
-    setCodeReviews([]);
-    setSetupDocs(null);
     setProjectId(null);
-    setTimeline(baseTimeline());
     setCheckpoint(null);
-    setUpgradeHistory([]);
-    setStreaming(true);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    let decisionIter = 0;
-    let architectIter = 0;
-    let criticIter = 0;
-
-    try {
-      for await (const ev of streamGenerate(idea, controller.signal)) {
-        const payload = JSON.parse(ev.data) as Record<string, unknown>;
-        switch (ev.event) {
-          case "project": {
-            setProjectId(payload.project_id as string);
-            setRow("ceo", "running");
-            break;
-          }
-          case "node_update": {
-            const node = payload.node as string;
-            const updates = payload.updates as Record<string, unknown>;
-
-            if (node === "ceo") {
-              setRow("ceo", "done");
-              if (updates.refined_idea) {
-                setRefined(updates.refined_idea as RefinedIdea);
-              }
-              startNext("ceo");
-            } else if (node === "decision_engine") {
-              decisionIter += 1;
-              const rowId = `decision_engine_${decisionIter}`;
-              setRow(rowId, "done");
-              const newDecisions = updates.decisions as Decision[] | undefined;
-              if (Array.isArray(newDecisions) && newDecisions.length > 0) {
-                setDecisions((prev) => [...prev, ...newDecisions]);
-              }
-              startNext(rowId);
-            } else if (node === "researcher") {
-              setRow("researcher", "done");
-              const newResearch = updates.research_notes as
-                | ResearchNote[]
-                | undefined;
-              if (Array.isArray(newResearch) && newResearch.length > 0) {
-                setResearch((prev) => [...prev, ...newResearch]);
-              }
-              startNext("researcher");
-            } else if (node === "architect") {
-              architectIter += 1;
-              const rowId = `architect_${architectIter}`;
-              setRow(rowId, "done");
-              const newProposals = updates.architecture_proposals as
-                | ArchitectureProposal[]
-                | undefined;
-              if (Array.isArray(newProposals) && newProposals.length > 0) {
-                setProposals((prev) => [...prev, ...newProposals]);
-              }
-              startNext(rowId);
-            } else if (node === "critic") {
-              criticIter += 1;
-              const rowId = `critic_${criticIter}`;
-              setRow(rowId, "done");
-              const newReviews = updates.critic_reviews as CriticReview[] | undefined;
-              if (Array.isArray(newReviews) && newReviews.length > 0) {
-                setReviews((prev) => [...prev, ...newReviews]);
-                const last = newReviews[newReviews.length - 1]!;
-                // If not approved and we haven't hit the backend's max (3) yet,
-                // pre-append the next Architect + Critic rows so the user can
-                // see what's coming. The sole place these rows are added.
-                if (!last.approved && architectIter < 3) {
-                  insertBeforePlanner({
-                    id: `architect_${architectIter + 1}`,
-                    label: `Architect rev ${architectIter + 1}`,
-                    state: "pending",
-                  });
-                  insertBeforePlanner({
-                    id: `critic_${criticIter + 1}`,
-                    label: `Critic rev ${criticIter + 1}`,
-                    state: "pending",
-                  });
-                  startNext(rowId);
-                } else {
-                  // Approved OR max revisions reached — planner is next.
-                  startNext(rowId);
-                }
-              }
-            } else if (node === "planner") {
-              setRow("planner", "done");
-              const newPlan = updates.implementation_plan as
-                | ImplementationPlan
-                | undefined;
-              if (newPlan) setPlan(newPlan);
-              startNext("planner");
-            } else if (node === "stack_researcher") {
-              setRow("stack_researcher", "done");
-              startNext("stack_researcher");
-            } else if (node === "design_director") {
-              setRow("design_director", "done");
-              const newBrief = updates.design_brief as DesignBrief | undefined;
-              if (newBrief) setDesignBrief(newBrief);
-              startNext("design_director");
-            } else if (node === "stack_bootstrapper") {
-              setRow("stack_bootstrapper", "done");
-              const newLog = updates.bootstrap_log as BootstrapStep[] | undefined;
-              if (Array.isArray(newLog) && newLog.length > 0) {
-                setBootstrapLog((prev) => [...prev, ...newLog]);
-              }
-              startNext("stack_bootstrapper");
-            } else if (node === "test_writer") {
-              setRow("test_writer", "done");
-              const newTests = updates.test_log as TestLogEntry[] | undefined;
-              if (Array.isArray(newTests) && newTests.length > 0) {
-                setTestLog((prev) => [...prev, ...newTests]);
-              }
-              startNext("test_writer");
-            } else if (node === "agentic_builder") {
-              setRow("agentic_builder", "done");
-              const newBuild = updates.build_log as BuildPhase[] | undefined;
-              if (Array.isArray(newBuild) && newBuild.length > 0) {
-                setBuildLog((prev) => [...prev, ...newBuild]);
-              }
-              startNext("agentic_builder");
-            } else if (node === "consistency_fixer") {
-              setRow("consistency_fixer", "done");
-              const newFixer = updates.fixer_passes as FixerPass[] | undefined;
-              if (Array.isArray(newFixer) && newFixer.length > 0) {
-                setFixerPasses((prev) => [...prev, ...newFixer]);
-              }
-              startNext("consistency_fixer");
-            } else if (node === "code_reviewer") {
-              setRow("code_reviewer", "done");
-              const newReviews = updates.code_reviews as
-                | CodeReviewEntry[]
-                | undefined;
-              if (Array.isArray(newReviews) && newReviews.length > 0) {
-                setCodeReviews((prev) => [...prev, ...newReviews]);
-              }
-              startNext("code_reviewer");
-            } else if (node === "docs_writer") {
-              setRow("docs_writer", "done");
-              const docs = updates.setup_docs as SetupDocs | undefined;
-              if (docs) setSetupDocs(docs);
-            }
-            break;
-          }
-          case "done": {
-            const r = payload.refined_idea as RefinedIdea | undefined;
-            if (r) setRefined(r);
-            const ds = payload.decisions as Decision[] | undefined;
-            if (ds && ds.length > 0) setDecisions(ds);
-            const ps = payload.architecture_proposals as ArchitectureProposal[] | undefined;
-            if (ps && ps.length > 0) setProposals(ps);
-            const rs = payload.critic_reviews as CriticReview[] | undefined;
-            if (rs && rs.length > 0) setReviews(rs);
-            const rn = payload.research_notes as ResearchNote[] | undefined;
-            if (rn && rn.length > 0) setResearch(rn);
-            const pl = payload.implementation_plan as ImplementationPlan | null | undefined;
-            if (pl) setPlan(pl);
-            const db = payload.design_brief as DesignBrief | null | undefined;
-            if (db) setDesignBrief(db);
-            const bl = payload.bootstrap_log as BootstrapStep[] | undefined;
-            if (bl && bl.length > 0) setBootstrapLog(bl);
-            const tl = payload.test_log as TestLogEntry[] | undefined;
-            if (tl && tl.length > 0) setTestLog(tl);
-            const bu = payload.build_log as BuildPhase[] | undefined;
-            if (bu && bu.length > 0) setBuildLog(bu);
-            const fx = payload.fixer_passes as FixerPass[] | undefined;
-            if (fx && fx.length > 0) setFixerPasses(fx);
-            const cr = payload.code_reviews as CodeReviewEntry[] | undefined;
-            if (cr && cr.length > 0) setCodeReviews(cr);
-            const sd = payload.setup_docs as SetupDocs | null | undefined;
-            if (sd) setSetupDocs(sd);
-            const uh = payload.upgrade_history as UpgradeHistoryEntry[] | undefined;
-            if (uh && uh.length > 0) setUpgradeHistory(uh);
-            break;
-          }
-          case "checkpoint_pending": {
-            const cp = payload as unknown as CheckpointPayload;
-            setCheckpoint(cp);
-            // Mark product_manager row as done (add it if not already present)
-            setTimeline((prev) => {
-              const hasPm = prev.some((r) => r.id === "product_manager");
-              const next = hasPm
-                ? prev.map((r) => r.id === "product_manager" ? { ...r, state: "done" as NodeState } : r)
-                : [...prev, { id: "product_manager", label: "Product Manager", state: "done" as NodeState }];
-              return next;
-            });
-            break;
-          }
-          case "error": {
-            const msg = (payload.error as string) ?? "unknown error";
-            setError(msg);
-            setTimeline((prev) =>
-              prev.map((r) =>
-                r.state === "running" || r.state === "pending"
-                  ? { ...r, state: "failed" as NodeState }
-                  : r,
-              ),
-            );
-            break;
-          }
-        }
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
-    } finally {
-      setStreaming(false);
-      abortRef.current = null;
-    }
+    setStreaming(false);
+    setTypingAgents(new Set());
+    msgCounterRef.current = 0;
+    buildPhasesCountRef.current = 0;
+    codeReviewCountRef.current = 0;
+    buildPlanRef.current = null;
+    mvpCompleteRef.current = false;
   }
 
-  const latestProposal = proposals[proposals.length - 1] ?? null;
+  const hasMessages = messages.length > 0;
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto max-w-3xl px-6 py-16 space-y-10">
-        <header className="space-y-2">
-          <p className="text-muted-foreground">
-            Submit a product idea. CEO refines it. Decision Engine makes the
-            three most important architectural calls. Architect proposes a
-            system; Critic reviews until score ≥9 or 3 revisions.
-          </p>
-        </header>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="idea">Your idea</Label>
-            <Textarea
-              id="idea"
-              value={idea}
-              onChange={(e) => setIdea(e.target.value)}
-              placeholder="e.g. An app that helps roommates split bills fairly, including recurring utilities and one-off shared purchases."
-              rows={6}
-              minLength={10}
-              required
-              disabled={streaming}
-            />
-          </div>
-          <Button
-            type="submit"
-            disabled={streaming || idea.length < 10}
-            suppressHydrationWarning
-          >
-            {streaming ? "Streaming…" : "Refine idea"}
-          </Button>
-        </form>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm">Pipeline</CardTitle>
-            {projectId && (
-              <CardDescription className="font-mono text-xs">
-                project {projectId.slice(0, 8)}
-              </CardDescription>
-            )}
-          </CardHeader>
-          <CardContent>
-            <ul className="space-y-2">
-              {timeline.map((t) => (
-                <li key={t.id} className="flex items-center justify-between text-sm">
-                  <span className="font-mono">{t.label}</span>
-                  <StateBadge state={t.state} />
-                </li>
-              ))}
-            </ul>
-            {!streaming && projectId && (
-              <div className="mt-4 pt-4 border-t border-border">
-                <Link
-                  href={`/projects/${projectId}`}
-                  className="text-sm font-medium text-primary hover:underline"
-                >
-                  View project →
-                </Link>
+    <div className="h-screen overflow-hidden flex bg-background text-foreground">
+      <aside className="w-60 flex-shrink-0 bg-muted/30 border-r border-border flex flex-col">
+        <div className="px-4 py-4 border-b border-border">
+          <p className="font-bold text-base tracking-tight">Ellory</p>
+          <p className="text-xs text-muted-foreground">AI Engineering Team</p>
+        </div>
+        <div className="flex-1 overflow-y-auto py-3 space-y-4">
+          <div className="px-3">
+            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1 px-1">Channels</p>
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-accent text-accent-foreground text-sm">
+                <span className="text-muted-foreground">#</span>
+                <span>project</span>
+                {projectId && (
+                  <span className="ml-auto text-xs font-mono text-muted-foreground truncate max-w-16">{projectId.slice(0, 8)}</span>
+                )}
               </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {checkpoint && !streaming && (
-          <Card className="border-primary">
-            <CardHeader>
-              <CardTitle className="text-sm">Available upgrades</CardTitle>
-              <CardDescription>
-                {checkpoint.completed.length} of {checkpoint.total} upgrades complete — choose a feature to build next
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              {/* Eligible features */}
-              {checkpoint.eligible_features.map((feature: UpgradeFeature, i: number) => (
-                <div key={i} className="border border-border rounded-md p-3 space-y-1.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold">{feature.feature_name}</span>
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                            feature.complexity === "low"
-                              ? "bg-green-500/20 text-green-700 dark:text-green-400"
-                              : feature.complexity === "medium"
-                              ? "bg-amber-500/20 text-amber-700 dark:text-amber-400"
-                              : "bg-primary/20 text-primary",
-                          )}
-                        >
-                          {feature.complexity}
-                        </span>
+              <Link
+                href="/projects"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-accent text-sm text-muted-foreground hover:text-accent-foreground transition-colors"
+              >
+                <span>#</span>
+                <span>projects</span>
+              </Link>
+            </div>
+          </div>
+          <div className="px-3">
+            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1 px-1">Members</p>
+            <div className="space-y-0.5">
+              {SIDEBAR_AGENTS.map((agentId) => {
+                const persona = PERSONAS[agentId];
+                const isTyping = typingAgents.has(agentId);
+                return (
+                  <div key={agentId} className="flex items-center gap-2 px-2 py-1 rounded-md text-sm">
+                    <div className="relative flex-shrink-0">
+                      <div className={cn("w-2 h-2 rounded-full", isTyping ? "bg-green-500" : "bg-muted-foreground/40")}>
+                        {isTyping && (
+                          <div className="absolute inset-0 rounded-full bg-green-500 animate-ping opacity-75" />
+                        )}
                       </div>
-                      <p className="text-xs text-muted-foreground">{feature.description}</p>
                     </div>
-                    <Button
-                      size="sm"
-                      className="shrink-0"
-                      onClick={() => handleCheckpoint(feature.feature_name)}
-                    >
-                      Build
-                    </Button>
+                    <span className={cn("text-sm truncate", isTyping ? "text-foreground" : "text-muted-foreground")}>{persona.name}</span>
                   </div>
-                </div>
-              ))}
-              {/* Completed features */}
-              {checkpoint.completed.length > 0 && (
-                <div className="space-y-1 pt-1">
-                  {checkpoint.completed.map((h, i) => (
-                    <div key={i} className="flex items-center gap-2 text-xs text-muted-foreground pl-1">
-                      <span className="text-green-600 dark:text-green-400">✓</span>
-                      <span>{h.feature_name}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {/* Custom feature + stop */}
-              <div className="pt-2 border-t border-border space-y-3">
-                <div className="space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground">Propose your own feature</p>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="custom-name-home" className="text-xs">Feature name</Label>
-                    <Input
-                      id="custom-name-home"
-                      value={customName}
-                      onChange={(e) => setCustomName(e.target.value)}
-                      placeholder="e.g. Dark mode toggle"
-                      className="h-8 text-sm"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="custom-desc-home" className="text-xs">Description</Label>
-                    <Textarea
-                      id="custom-desc-home"
-                      value={customDesc}
-                      onChange={(e) => setCustomDesc(e.target.value)}
-                      placeholder="Describe what should be added and how it should work…"
-                      rows={3}
-                      className="text-sm resize-none"
-                    />
-                  </div>
-                  <Button
-                    size="sm"
-                    disabled={customName.trim().length < 3 || customDesc.trim().length < 10}
-                    onClick={() => {
-                      handleCheckpoint(customName.trim(), customDesc.trim());
-                      setCustomName("");
-                      setCustomDesc("");
-                    }}
-                  >
-                    Build custom feature
-                  </Button>
-                </div>
-                <Button size="sm" variant="ghost" onClick={() => handleCheckpoint(null)}>
-                  Stop here, I&apos;m done
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        {projectId && !streaming && (
+          <div className="px-4 py-3 border-t border-border">
+            <Link href={`/projects/${projectId}`} className="text-xs text-primary hover:underline">
+              View project →
+            </Link>
+          </div>
+        )}
+      </aside>
+
+      <div className="flex-1 flex flex-col min-w-0">
+        <div className="h-12 border-b border-border flex items-center px-4 gap-3 flex-shrink-0">
+          <span className="text-muted-foreground">#</span>
+          <span className="font-semibold">project</span>
+          {streaming && (
+            <div className="flex items-center gap-1.5 ml-2">
+              <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
+              <span className="text-xs text-muted-foreground">generating…</span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto py-4 space-y-0.5">
+          {!hasMessages && (
+            <div className="flex items-center justify-center h-full">
+              <div className="text-center space-y-2 max-w-sm px-6">
+                <p className="text-2xl font-bold tracking-tight">Ellory</p>
+                <p className="text-muted-foreground text-sm">Describe what you want to build and your AI engineering team will build it.</p>
+              </div>
+            </div>
+          )}
+          {messages.map((msg, idx) => {
+            const prev = messages[idx - 1];
+            const showAvatar = !prev || prev.agentId !== msg.agentId || msg.ts - prev.ts > 5 * 60 * 1000;
+            return (
+              <MessageBubble
+                key={msg.id}
+                message={msg}
+                showAvatar={showAvatar}
+                onBuild={(name, desc) => handleCheckpoint(name, desc)}
+                onStop={() => handleCheckpoint(null)}
+              />
+            );
+          })}
+          {error && (
+            <div className="mx-4 my-2 p-3 border border-destructive/50 rounded-md bg-destructive/10 text-sm text-destructive">
+              {error}
+            </div>
+          )}
+          <div ref={bottomRef} />
+        </div>
+
+        <div className="border-t border-border px-4 py-3 flex-shrink-0">
+          {!hasMessages ? (
+            <div className="space-y-2">
+              <Textarea
+                value={idea}
+                onChange={(e) => setIdea(e.target.value)}
+                placeholder="Describe what you want to build…"
+                rows={3}
+                className="resize-none"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    void handleSubmit();
+                  }
+                }}
+              />
+              <div className="flex justify-end">
+                <Button onClick={() => void handleSubmit()} disabled={!idea.trim() || streaming} size="sm">
+                  Build it →
                 </Button>
               </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {error && (
-          <Card className="border-destructive">
-            <CardHeader>
-              <CardTitle className="text-destructive">Error</CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm">{error}</CardContent>
-          </Card>
-        )}
-
-        {refined && (
-          <Card>
-            <CardHeader>
-              <CardTitle>{refined.title}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-6 text-sm">
-              <Section title="Target audience" body={refined.target_audience} />
-              <Section title="Core problem" body={refined.core_problem} />
-              <Section title="Scope" body={refined.scope} />
-              <BulletSection title="Key risks" items={refined.key_risks} />
-              <BulletSection title="Improvements" items={refined.improvements} />
-            </CardContent>
-          </Card>
-        )}
-
-        {decisions.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Decisions</CardTitle>
-              <CardDescription>
-                Top {decisions.length} architectural calls made before design.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6 text-sm">
-              {decisions.map((d, i) => (
-                <section key={i} className="space-y-2 border-l-2 border-border pl-4">
-                  <div className="space-y-1">
-                    <span className="text-xs font-mono text-muted-foreground">#{i + 1}</span>
-                    <h3 className="font-semibold">{d.question}</h3>
-                  </div>
-                  <p>
-                    <span className="font-medium">Chose:</span>{" "}
-                    <span className="text-muted-foreground">{d.chosen}</span>
-                  </p>
-                  <p>
-                    <span className="font-medium">Rationale:</span>{" "}
-                    <span className="text-muted-foreground">{d.rationale}</span>
-                  </p>
-                  {d.options_considered.length > 0 && (
-                    <BulletSection title="Considered" items={d.options_considered} inline />
-                  )}
-                  {d.tradeoffs.length > 0 && (
-                    <BulletSection title="Tradeoffs" items={d.tradeoffs} inline />
-                  )}
-                </section>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-        {latestProposal && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Architecture</CardTitle>
-              <CardDescription>
-                {proposals.length > 1
-                  ? `Revision ${proposals.length} (of ${proposals.length})`
-                  : "Revision 1"}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6 text-sm">
-              <Section title="Summary" body={latestProposal.summary} />
-
-              <section className="space-y-2">
-                <h3 className="font-semibold">Components</h3>
-                <ul className="space-y-3">
-                  {latestProposal.components.map((c, i) => (
-                    <li key={i} className="border-l-2 border-border pl-4 space-y-1">
-                      <div className="font-medium">{c.name}</div>
-                      <div className="text-muted-foreground">{c.responsibility}</div>
-                      <div className="text-xs">
-                        <span className="font-medium">Stack:</span>{" "}
-                        <span className="text-muted-foreground">{c.stack}</span>
-                      </div>
-                      {c.interactions.length > 0 && (
-                        <div className="text-xs">
-                          <span className="font-medium">Interacts with:</span>{" "}
-                          <span className="text-muted-foreground">
-                            {c.interactions.join(", ")}
-                          </span>
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-
-              <section className="space-y-2">
-                <h3 className="font-semibold">Data model</h3>
-                <ul className="space-y-2">
-                  {latestProposal.data_model.map((e, i) => (
-                    <li key={i} className="border-l-2 border-border pl-4">
-                      <div className="font-medium">{e.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {e.key_fields.join(", ")}
-                      </div>
-                      {e.relationships.length > 0 && (
-                        <div className="text-xs text-muted-foreground">
-                          Relationships: {e.relationships.join("; ")}
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-
-              <Section title="Routing strategy" body={latestProposal.routing_strategy} />
-
-              {latestProposal.integration_points.length > 0 && (
-                <BulletSection title="Integration points" items={latestProposal.integration_points} />
-              )}
-              {latestProposal.open_questions.length > 0 && (
-                <BulletSection title="Open questions" items={latestProposal.open_questions} />
-              )}
-              {latestProposal.revision_notes && (
-                <Section title="Revision notes" body={latestProposal.revision_notes} />
-              )}
-            </CardContent>
-          </Card>
-        )}
-
-        {designBrief && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Design Brief</CardTitle>
-              <CardDescription>{designBrief.direction_summary}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 text-sm">
-              <section className="space-y-2">
-                <h3 className="font-semibold">Installed shadcn components</h3>
-                <div className="flex flex-wrap gap-1.5">
-                  {designBrief.required_shadcn_components.map((c) => (
-                    <code
-                      key={c}
-                      className="inline-flex items-center rounded-md border border-border px-1.5 py-0.5 text-xs font-mono"
-                    >
-                      {c}
-                    </code>
-                  ))}
-                </div>
-              </section>
-              <section className="space-y-2">
-                <h3 className="font-semibold">Palette</h3>
-                <ul className="grid grid-cols-1 gap-1">
-                  {designBrief.palette.map((c) => (
-                    <li key={c.name} className="flex items-center gap-3 text-xs font-mono">
-                      <span
-                        className="h-4 w-4 rounded-sm border border-border"
-                        style={{ backgroundColor: c.light }}
-                      />
-                      <span
-                        className="h-4 w-4 rounded-sm border border-border"
-                        style={{ backgroundColor: c.dark }}
-                      />
-                      <span className="text-muted-foreground">--{c.name}</span>
-                      <span className="text-muted-foreground/70">{c.light} / {c.dark}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-              {designBrief.typography.length > 0 && (
-                <section className="space-y-2">
-                  <h3 className="font-semibold">Typography</h3>
-                  <ul className="space-y-1">
-                    {designBrief.typography.map((t, i) => (
-                      <li key={i} className="text-xs">
-                        <span className="font-mono text-muted-foreground">{t.element}</span>{" "}
-                        → <span className="font-mono text-muted-foreground/80">{t.classes}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-              {designBrief.layout_patterns.length > 0 && (
-                <BulletSection title="Layout patterns" items={designBrief.layout_patterns} />
-              )}
-              {designBrief.anti_patterns.length > 0 && (
-                <BulletSection title="Anti-patterns (do not do these)" items={designBrief.anti_patterns} />
-              )}
-            </CardContent>
-          </Card>
-        )}
-
-        {codeReviews.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Code Review</CardTitle>
-              <CardDescription>
-                Final quality gate — score {codeReviews[codeReviews.length - 1]?.score}/10
-                {" · "}
-                {codeReviews[codeReviews.length - 1]?.approved ? "approved ✓" : "blocked ✗"}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5 text-sm">
-              {codeReviews.map((r, i) => (
-                <section key={i} className="space-y-3 border-l-2 border-border pl-4">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                        r.approved
-                          ? "bg-green-500/20 text-green-700 dark:text-green-400"
-                          : r.score >= 5
-                          ? "bg-amber-500/20 text-amber-700 dark:text-amber-400"
-                          : "bg-destructive/20 text-destructive",
-                      )}
-                    >
-                      {r.score}/10 {r.approved ? "approved" : "revision required"}
-                    </span>
-                  </div>
-                  <p className="text-muted-foreground">{r.summary}</p>
-                  {r.startup_blockers.length > 0 && (
-                    <BulletSection title="Startup blockers" items={r.startup_blockers} inline />
-                  )}
-                  {r.security_concerns.length > 0 && (
-                    <BulletSection title="Security concerns" items={r.security_concerns} inline />
-                  )}
-                  {r.antipatterns.length > 0 && (
-                    <BulletSection title="Antipatterns" items={r.antipatterns} inline />
-                  )}
-                  {r.best_practice_violations.length > 0 && (
-                    <BulletSection title="Best-practice violations" items={r.best_practice_violations} inline />
-                  )}
-                  {r.required_fixes.length > 0 && (
-                    <BulletSection title="Required fixes" items={r.required_fixes} inline />
-                  )}
-                </section>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-        {fixerPasses.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Consistency Fixer</CardTitle>
-              <CardDescription>
-                {fixerPasses.length} pass{fixerPasses.length === 1 ? "" : "es"}
-                {" · "}
-                {(() => {
-                  const last = fixerPasses[fixerPasses.length - 1];
-                  if (!last) return null;
-                  return [
-                    last.typecheck_passing ? "tsc ✓" : "tsc ✗",
-                    last.lint_passing ? "lint ✓" : "lint ✗",
-                    last.tests_passing !== undefined
-                      ? (last.tests_passing ? "tests ✓" : "tests ✗")
-                      : null,
-                  ].filter(Boolean).join("  ");
-                })()}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              {fixerPasses.map((p, i) => (
-                <details key={i} className="border-l-2 border-border pl-4">
-                  <summary className="cursor-pointer space-x-2">
-                    <span className="text-xs font-mono text-muted-foreground">
-                      pass {p.pass}
-                    </span>
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                        p.status === "clean"
-                          ? "bg-green-500/20 text-green-700 dark:text-green-400"
-                          : p.status === "remaining" || p.status === "fixed"
-                          ? "bg-amber-500/20 text-amber-700 dark:text-amber-400"
-                          : "bg-destructive/20 text-destructive",
-                      )}
-                    >
-                      {p.status}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {p.files_written.length}f · {p.message_count}m · {p.duration_s}s
-                      {" · "}tsc{p.typecheck_exit} lint{p.lint_exit}
-                      {p.tests_exit !== undefined ? ` tests${p.tests_exit}` : ""}
-                    </span>
-                  </summary>
-                  <div className="mt-2 space-y-2">
-                    {p.error && (
-                      <div className="text-xs text-destructive">{p.error}</div>
-                    )}
-                    {p.final_summary && (
-                      <pre className="whitespace-pre-wrap text-xs text-muted-foreground max-h-40 overflow-auto">
-                        {p.final_summary}
-                      </pre>
-                    )}
-                    {p.files_written.length > 0 && (
-                      <div>
-                        <div className="text-xs font-medium">files touched</div>
-                        <ul className="text-xs font-mono text-muted-foreground">
-                          {p.files_written.map((f, j) => (
-                            <li key={j}>{f}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                </details>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-        {testLog.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Test Writer</CardTitle>
-              <CardDescription>
-                {testLog.reduce((n, t) => n + t.files_written.length, 0)} test file
-                {testLog.reduce((n, t) => n + t.files_written.length, 0) !== 1 ? "s" : ""} written
-                {" · "}{testLog.filter((t) => t.status === "completed").length}/{testLog.length} runs completed
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              {testLog.map((t, i) => (
-                <details key={i} className="border-l-2 border-border pl-4">
-                  <summary className="cursor-pointer space-x-2">
-                    <span className="text-xs font-mono text-muted-foreground">
-                      {t.type === "feature_tests" && t.feature ? t.feature : "MVP tests"}
-                    </span>
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                        t.status === "completed"
-                          ? "bg-green-500/20 text-green-700 dark:text-green-400"
-                          : "bg-destructive/20 text-destructive",
-                      )}
-                    >
-                      {t.status}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {t.files_written.length} file{t.files_written.length !== 1 ? "s" : ""} · {t.duration_s}s
-                    </span>
-                  </summary>
-                  <div className="mt-2 space-y-2">
-                    {t.files_written.length > 0 && (
-                      <div>
-                        <div className="text-xs font-medium">test files written</div>
-                        <ul className="text-xs font-mono text-muted-foreground">
-                          {t.files_written.map((f, j) => (
-                            <li key={j}>{f}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {t.final_summary && (
-                      <pre className="whitespace-pre-wrap text-xs text-muted-foreground max-h-40 overflow-auto">
-                        {t.final_summary}
-                      </pre>
-                    )}
-                  </div>
-                </details>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-        {buildLog.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Builder</CardTitle>
-              <CardDescription>
-                {buildLog.filter((p) => p.status === "completed").length}/{buildLog.length} phases completed
-                {" · "}
-                {buildLog.reduce((n, p) => n + p.files_written.length, 0)} files written
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 text-sm">
-              {buildLog.map((p, i) => (
-                <details key={i} className="border-l-2 border-border pl-4">
-                  <summary className="cursor-pointer space-x-2">
-                    <span className="text-xs font-mono text-muted-foreground">
-                      #{i + 1}
-                    </span>
-                    <span className="font-semibold">{p.phase}</span>
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                        p.status === "completed"
-                          ? "bg-green-500/20 text-green-700 dark:text-green-400"
-                          : "bg-destructive/20 text-destructive",
-                      )}
-                    >
-                      {p.status}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {p.files_written.length}f · {p.message_count}m · {p.duration_s}s
-                    </span>
-                  </summary>
-                  <div className="mt-2 space-y-2">
-                    {p.error && (
-                      <div className="text-xs text-destructive">{p.error}</div>
-                    )}
-                    {p.final_summary && (
-                      <div>
-                        <div className="text-xs font-medium">summary</div>
-                        <pre className="whitespace-pre-wrap text-xs text-muted-foreground max-h-48 overflow-auto">
-                          {p.final_summary}
-                        </pre>
-                      </div>
-                    )}
-                    {p.files_written.length > 0 && (
-                      <div>
-                        <div className="text-xs font-medium">files written</div>
-                        <ul className="text-xs font-mono text-muted-foreground">
-                          {p.files_written.map((f, j) => (
-                            <li key={j}>{f}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {Object.keys(p.tool_counts).length > 0 && (
-                      <div className="text-xs">
-                        <span className="font-medium">tools:</span>{" "}
-                        <span className="text-muted-foreground">
-                          {Object.entries(p.tool_counts)
-                            .map(([name, count]) => `${name}×${count}`)
-                            .join(", ")}
-                        </span>
-                      </div>
-                    )}
-                    {p.shell_runs.length > 0 && (
-                      <div>
-                        <div className="text-xs font-medium">shell runs (last {p.shell_runs.length})</div>
-                        <ul className="space-y-1">
-                          {p.shell_runs.map((r, j) => (
-                            <li key={j} className="text-xs">
-                              <span className="font-mono">{(r.cmd ?? []).join(" ")}</span>{" "}
-                              <span
-                                className={cn(
-                                  "inline-flex items-center rounded-full px-1.5 py-0.5 text-xs",
-                                  r.exit_code === 0
-                                    ? "bg-green-500/20 text-green-700 dark:text-green-400"
-                                    : "bg-destructive/20 text-destructive",
-                                )}
-                              >
-                                exit {r.exit_code}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                </details>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-        {bootstrapLog.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Bootstrap</CardTitle>
-              <CardDescription>
-                Real commands run against the project workspace on disk.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              {bootstrapLog.map((s, i) => (
-                <details key={i} className="border-l-2 border-border pl-4">
-                  <summary className="cursor-pointer">
-                    <span className="font-mono text-xs">
-                      {s.cmd.join(" ")}
-                    </span>{" "}
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                        s.exit_code === 0
-                          ? "bg-green-500/20 text-green-700 dark:text-green-400"
-                          : "bg-destructive/20 text-destructive",
-                      )}
-                    >
-                      exit {s.exit_code}
-                    </span>
-                  </summary>
-                  {s.stdout && (
-                    <div className="mt-2">
-                      <div className="text-xs font-medium">stdout</div>
-                      <pre className="whitespace-pre-wrap text-xs text-muted-foreground max-h-48 overflow-auto">
-                        {s.stdout}
-                      </pre>
-                    </div>
-                  )}
-                  {s.stderr && (
-                    <div className="mt-2">
-                      <div className="text-xs font-medium">stderr</div>
-                      <pre className="whitespace-pre-wrap text-xs text-muted-foreground max-h-48 overflow-auto">
-                        {s.stderr}
-                      </pre>
-                    </div>
-                  )}
-                </details>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-        {research.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Live docs (Context7)</CardTitle>
-              <CardDescription>
-                {research.length} live doc fetches — used to override stale training data.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              {research.map((r, i) => (
-                <details key={i} className="border-l-2 border-border pl-4">
-                  <summary className="cursor-pointer">
-                    <span className="font-semibold">{r.library}</span>{" "}
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {r.library_id}
-                    </span>
-                    <span className="text-muted-foreground"> — {r.query}</span>
-                  </summary>
-                  <pre className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground max-h-64 overflow-auto">
-                    {r.docs}
-                  </pre>
-                </details>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-        {plan && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Implementation Plan</CardTitle>
-              <CardDescription>
-                {plan.phases.length} ordered phases — each independently verifiable.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6 text-sm">
-              {plan.phases.map((ph, i) => (
-                <section key={i} className="space-y-2 border-l-2 border-border pl-4">
-                  <div className="space-y-1">
-                    <span className="text-xs font-mono text-muted-foreground">
-                      #{i + 1}
-                    </span>
-                    <h3 className="font-semibold">{ph.name}</h3>
-                  </div>
-                  <p className="text-muted-foreground">{ph.goal}</p>
-                  {ph.dependencies.length > 0 && (
-                    <p className="text-xs text-muted-foreground">
-                      Depends on: {ph.dependencies.join(", ")}
-                    </p>
-                  )}
-                  {ph.files.length > 0 && (
-                    <div className="space-y-1">
-                      <div className="text-xs font-medium">Files</div>
-                      <ul className="space-y-2">
-                        {ph.files.map((f, j) => (
-                          <li key={j} className="space-y-0.5">
-                            <code className="text-xs">{f.path}</code>
-                            <div className="text-xs text-muted-foreground">
-                              {f.purpose}
-                            </div>
-                            {f.key_contents.length > 0 && (
-                              <div className="text-xs text-muted-foreground">
-                                Contains: {f.key_contents.join(", ")}
-                              </div>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                  {ph.verification.length > 0 && (
-                    <BulletSection
-                      title="Verification"
-                      items={ph.verification}
-                      inline
-                    />
-                  )}
-                </section>
-              ))}
-              {plan.notes && (
-                <section className="pt-2 border-t border-border">
-                  <Section title="Notes" body={plan.notes} />
-                </section>
-              )}
-            </CardContent>
-          </Card>
-        )}
-
-        {reviews.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Critic reviews</CardTitle>
-              <CardDescription>
-                Quality gate: must reach score ≥9 and approved.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6 text-sm">
-              {reviews.map((r, i) => (
-                <section key={i} className="space-y-2 border-l-2 border-border pl-4">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono text-muted-foreground">
-                      rev {i + 1}
-                    </span>
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                        r.approved
-                          ? "bg-green-500/20 text-green-700 dark:text-green-400"
-                          : "bg-amber-500/20 text-amber-700 dark:text-amber-400",
-                      )}
-                    >
-                      {r.score}/10 {r.approved ? "approved" : "revision required"}
-                    </span>
-                  </div>
-                  {r.strengths.length > 0 && (
-                    <BulletSection title="Strengths" items={r.strengths} inline />
-                  )}
-                  {r.weaknesses.length > 0 && (
-                    <BulletSection title="Weaknesses" items={r.weaknesses} inline />
-                  )}
-                  {r.decision_conflicts.length > 0 && (
-                    <BulletSection title="Decision conflicts" items={r.decision_conflicts} inline />
-                  )}
-                  {r.missing_decisions.length > 0 && (
-                    <BulletSection title="Missing decisions" items={r.missing_decisions} inline />
-                  )}
-                  {r.required_revisions.length > 0 && (
-                    <BulletSection title="Required revisions" items={r.required_revisions} inline />
-                  )}
-                </section>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-        {upgradeHistory.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Upgrades</CardTitle>
-              <CardDescription>
-                {upgradeHistory.filter((h) => h.status === "completed").length} completed
-                {upgradeHistory.filter((h) => h.status === "skipped").length > 0 &&
-                  ` · ${upgradeHistory.filter((h) => h.status === "skipped").length} skipped`}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm">
-              {upgradeHistory.map((h, i) => (
-                <div key={i} className="flex items-center gap-2">
-                  <span
-                    className={cn(
-                      "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                      h.status === "completed"
-                        ? "bg-green-500/20 text-green-700 dark:text-green-400"
-                        : h.status === "skipped"
-                        ? "bg-muted text-muted-foreground"
-                        : "bg-destructive/20 text-destructive",
-                    )}
-                  >
-                    {h.status}
-                  </span>
-                  <span className="font-medium">{h.feature_name}</span>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        )}
-
-        {setupDocs && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Setup Docs</CardTitle>
-              <CardDescription>
-                {setupDocs.files_written.length > 0
-                  ? `Written to workspace: ${setupDocs.files_written.join(", ")}`
-                  : "Generated by Docs Writer"}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6 text-sm">
-              <section className="space-y-2">
-                <h3 className="font-semibold">README.md</h3>
-                <pre className="bg-muted rounded-md p-4 text-xs overflow-x-auto whitespace-pre-wrap font-mono max-h-96 overflow-y-auto">
-                  {setupDocs.readme}
-                </pre>
-              </section>
-              {setupDocs.docker_compose && (
-                <section className="space-y-2">
-                  <h3 className="font-semibold">docker-compose.yml</h3>
-                  <pre className="bg-muted rounded-md p-4 text-xs overflow-x-auto whitespace-pre-wrap font-mono">
-                    {setupDocs.docker_compose}
-                  </pre>
-                </section>
-              )}
-            </CardContent>
-          </Card>
-        )}
+            </div>
+          ) : streaming ? (
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-muted-foreground">Your team is working on it…</span>
+              <Button variant="outline" size="sm" onClick={handleCancel}>Cancel</Button>
+            </div>
+          ) : !checkpoint ? (
+            <div className="flex justify-end">
+              <Button variant="ghost" size="sm" onClick={handleReset}>Start new project</Button>
+            </div>
+          ) : null}
+        </div>
       </div>
-    </main>
-  );
-}
-
-function Section({ title, body }: { title: string; body: string }) {
-  return (
-    <section className="space-y-1">
-      <h3 className="font-semibold">{title}</h3>
-      <p className="text-muted-foreground">{body}</p>
-    </section>
-  );
-}
-
-function BulletSection({
-  title,
-  items,
-  inline = false,
-}: {
-  title: string;
-  items: string[];
-  inline?: boolean;
-}) {
-  return (
-    <section className={inline ? "space-y-1" : "space-y-1"}>
-      <h3 className={inline ? "font-medium" : "font-semibold"}>{title}</h3>
-      <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-        {items.map((it, i) => (
-          <li key={i}>{it}</li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function StateBadge({ state }: { state: NodeState }) {
-  const styles: Record<NodeState, string> = {
-    pending: "bg-muted text-muted-foreground",
-    running: "bg-primary/20 text-primary animate-pulse",
-    done: "bg-green-500/20 text-green-700 dark:text-green-400",
-    failed: "bg-destructive/20 text-destructive",
-  };
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-        styles[state],
-      )}
-    >
-      {state}
-    </span>
+    </div>
   );
 }

@@ -23,7 +23,15 @@ class ElloryState(TypedDict):
     mvp_complete: NotRequired[bool]  # set True after docs_writer; gates fixer routing
     # TDD: log of test files written (before implementation) and test run results.
     test_log: Annotated[list[dict[str, Any]], add]
+    build_phase_index: NotRequired[int]
+    fixer_pass_index: NotRequired[int]
     # Replace semantics (no `add` reducer): each node owns the full errors list.
     # This lets the resume endpoint clear errors before retrying without fighting
     # an append-only reducer.
     errors: list[str]
+    # GitHub integration (all optional — set only when GITHUB_TOKEN is configured)
+    github_repo: NotRequired[str]          # "owner/repo-name"
+    github_repo_url: NotRequired[str]      # "https://github.com/owner/repo"
+    github_project_url: NotRequired[str]   # GitHub Projects v2 URL
+    github_issue_map: NotRequired[dict]    # {"phase:Phase 1": 1, "feature:Auth": 5, "review:0:0": 9}
+    git_commits: Annotated[list[dict], add]  # [{sha, message, url, node, ts}]

@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     workspace_root: Path = Path("./.ellory-workspaces")
     cors_origins: str = "http://localhost:3000"
 
+    # GitHub integration (optional — all GitHub steps are no-ops if unset)
+    github_token: str | None = None   # PAT with repo + project scopes
+    github_owner: str | None = None   # GitHub username or org to create repos under
+
     # Graph settings
     max_decisions: int = 3
     enable_architect_interrupt: bool = False

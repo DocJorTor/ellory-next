@@ -58,6 +58,14 @@ export default function ProjectsPage() {
 
   return (
     <main className="min-h-screen bg-background text-foreground">
+      <nav className="border-b border-border bg-background sticky top-0 z-10">
+        <div className="mx-auto max-w-3xl px-6 h-12 flex items-center justify-between">
+          <Link href="/" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+            ← Ellory
+          </Link>
+          <span className="font-semibold text-sm">Projects</span>
+        </div>
+      </nav>
       <div className="mx-auto max-w-3xl px-6 py-12 space-y-8">
         <header className="flex items-center justify-between">
           <div>

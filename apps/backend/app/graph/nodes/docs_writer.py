@@ -19,6 +19,7 @@ from app.core.llm import get_chat_model, retry_on_transient
 from app.core.logger import log_node_end, log_node_start, logger
 from app.graph.prompts import load_prompt
 from app.graph.state import ElloryState
+from app.services.git_service import git_commit_push
 from app.tools.workspace import Workspace
 
 NODE = "docs_writer"
@@ -161,7 +162,8 @@ async def docs_writer_node(state: ElloryState) -> dict:
         duration=time.monotonic() - started,
         files_written=files_written,
     )
-    return {
+
+    out: dict = {
         "setup_docs": {
             "readme": docs.readme,
             "docker_compose": docs.docker_compose,
@@ -171,3 +173,10 @@ async def docs_writer_node(state: ElloryState) -> dict:
         # product_manager instead of code_reviewer on subsequent feature passes.
         "mvp_complete": True,
     }
+
+    github_repo: str | None = state.get("github_repo")
+    record = await git_commit_push(workspace, "docs: README and docker-compose", NODE, github_repo)
+    if record:
+        out["git_commits"] = [record]
+
+    return out

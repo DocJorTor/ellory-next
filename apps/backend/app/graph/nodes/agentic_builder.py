@@ -18,8 +18,11 @@ from langgraph.prebuilt import create_react_agent
 
 from app.core.llm import get_builder_chat_model
 from app.core.logger import log_node_end, log_node_start, logger
+from app.core.settings import get_settings
 from app.graph.prompts import load_prompt
 from app.graph.state import ElloryState
+from app.services.git_service import git_commit_push
+from app.services.github_service import GitHubService
 from app.tools.fs import fs_tools_for
 from app.tools.mcp import get_context7_tools
 from app.tools.shell import shell_tool_for
@@ -137,10 +140,26 @@ def _phase_task(
                 # Keep names + responsibilities; stack/interactions add token bulk.
                 parts.append(f"- **{c['name']}** — {c['responsibility']}")
 
-    # Research notes are REDUNDANT here — they already shaped the architecture
-    # and the plan above. If the Builder needs specifics on a library, it can
-    # call `query-docs(libraryId, specificQuery)` at runtime. Dropping them
-    # saves ~1.5-2K tokens per phase prompt.
+    # Research notes — live Context7 docs fetched specifically for this project's stack.
+    # Include them so the Builder uses current documentation, not stale training data.
+    notes = state.get("research_notes") or []
+    if notes:
+        parts.append("")
+        parts.append("## Live docs from Context7 — trust these over your training data")
+        parts.append(
+            "These were fetched for this project's exact stack. "
+            "Follow the API patterns shown here."
+        )
+        _MAX_NOTE_CHARS = 1200  # per note; balances coverage vs. token cost
+        for n in notes:
+            lib = n.get("library", "?")
+            query = n.get("query", "?")
+            content = (n.get("content") or "").strip()
+            if not content:
+                continue
+            if len(content) > _MAX_NOTE_CHARS:
+                content = content[:_MAX_NOTE_CHARS] + "\n…[truncated]"
+            parts.append(f"\n### {lib} — {query}\n{content}")
 
     parts.append("")
     parts.append("---")
@@ -224,6 +243,71 @@ def _summarize_messages(msgs: Iterable) -> dict[str, Any]:
     }
 
 
+def _code_review_fix_task(state: ElloryState) -> str:
+    reviews = state.get("code_reviews") or []
+    latest = reviews[-1]
+    ri = state.get("refined_idea") or {}
+    required_fixes = latest.get("required_fixes") or []
+    antipatterns = latest.get("antipatterns") or []
+    best_practice_violations = latest.get("best_practice_violations") or []
+    security_concerns = latest.get("security_concerns") or []
+    summary = latest.get("summary", "")
+
+    parts = [
+        "# Code Review Fix Pass",
+        "",
+        f"**App:** {ri.get('title', '(untitled)')}",
+        "",
+        f"The staff engineer scored this **{latest.get('score', '?')}/10** and did NOT approve it.",
+        "You must address every item listed below. This is not optional — the project will not ship until these are fixed.",
+        "",
+        "## ⚠ MVP constraints — these override any reviewer request",
+        "This is a **browser-only MVP**. Some reviewer requests may ask for server-side features. Apply these rules first:",
+        "- **Do NOT create `lib/db/`, `lib/db/schema.ts`, `lib/db/index.ts`, or `app/actions.ts`** — the MVP uses localStorage, not a database.",
+        "- **Do NOT install or import `drizzle-orm`, `@neondatabase/serverless`, `@clerk/nextjs`, or any auth/ORM package.** If a reviewer asked for this, replace the database call with localStorage instead.",
+        "- **Do NOT add `.env` variables or hardcode connection strings** — the MVP runs with zero configuration.",
+        "- **`app/global-error.tsx` and `app/error.tsx` MUST start with `\"use client\"`.** If the build fails with `TypeError: Cannot read properties of null (reading 'useContext')` in a prerender, this is the fix — add `\"use client\"` and remove any hooks/context imports.",
+        "- **`app/not-found.tsx` and `app/loading.tsx`** — if they import components that use hooks, add `\"use client\"` to the file.",
+        "",
+        "## Reviewer summary",
+        summary,
+        "",
+        "## How to approach this",
+        "1. Work through each item in 'Required Fixes' one by one.",
+        "2. For each item: `read_file` the flagged file, locate the exact line/pattern, fix it.",
+        "3. Do NOT skip items because they seem minor — fix them all.",
+        "4. Do NOT refactor unrelated code.",
+        "5. After all edits, run `pnpm build` to confirm the build passes.",
+        "",
+    ]
+    if required_fixes:
+        parts.append("## Required Fixes — fix EVERY one of these")
+        for fix in required_fixes:
+            parts.append(f"- {fix}")
+        parts.append("")
+    if antipatterns:
+        parts.append("## Antipatterns to remove")
+        for ap in antipatterns:
+            parts.append(f"- {ap}")
+        parts.append("")
+    if best_practice_violations:
+        parts.append("## Best practice violations")
+        for v in best_practice_violations:
+            parts.append(f"- {v}")
+        parts.append("")
+    if security_concerns:
+        parts.append("## Security concerns (fix immediately)")
+        for s in security_concerns:
+            parts.append(f"- {s}")
+        parts.append("")
+    parts.extend([
+        "---",
+        "After fixing everything, run `npx tsc --noEmit` and `pnpm build` to verify.",
+        "In your final message, list each item you fixed and how you fixed it.",
+    ])
+    return "\n".join(parts)
+
+
 async def agentic_builder_node(state: ElloryState) -> dict:
     thread_id = state["thread_id"]
     log_node_start(NODE, thread_id)
@@ -237,69 +321,115 @@ async def agentic_builder_node(state: ElloryState) -> dict:
     workspace = Workspace(thread_id)
     workspace.ensure_exists()
 
-    tools = [
-        *fs_tools_for(workspace),
-        shell_tool_for(workspace),
-        *get_context7_tools(),
-    ]
+    tools = [*fs_tools_for(workspace), shell_tool_for(workspace), *get_context7_tools()]
     system_prompt = load_prompt("builder.md")
     llm = get_builder_chat_model()
-    # Compile the ReAct agent once — llm/tools/prompt are identical across phases.
     agent = create_react_agent(model=llm, tools=tools, prompt=system_prompt)
 
-    build_log: list[dict] = []
     phases = plan["phases"]
+    code_reviews = state.get("code_reviews") or []
+    build_phase_index = state.get("build_phase_index") or 0
 
-    for idx, phase in enumerate(phases, start=1):
-        phase_name = phase.get("name") or f"phase-{idx}"
-        logger.info(f"{NODE}: starting phase {idx}/{len(phases)} — {phase_name!r}")
-        phase_started = time.monotonic()
+    # Determine mode: code-review fix pass OR next phase
+    if code_reviews:
+        phase_name = "[code-review-fix]"
+        task = _code_review_fix_task(state)
+        logger.info(f"{NODE}: running code-review fix pass")
+    else:
+        if build_phase_index >= len(phases):
+            log_node_end(NODE, thread_id, duration=time.monotonic() - started, phases=0)
+            return {}
+        phase = phases[build_phase_index]
+        phase_name = phase.get("name") or f"phase-{build_phase_index + 1}"
+        task = _phase_task(build_phase_index + 1, len(phases), phase, state)
+        logger.info(f"{NODE}: starting phase {build_phase_index + 1}/{len(phases)} — {phase_name!r}")
 
-        task = _phase_task(idx, len(phases), phase, state)
+    phase_started = time.monotonic()
 
-        try:
-            result = await agent.ainvoke(
-                {"messages": [HumanMessage(content=task)]},
-                config={"recursion_limit": PER_PHASE_RECURSION_LIMIT},
-            )
-        except Exception as exc:
-            logger.exception(f"{NODE}: phase {idx} {phase_name!r} crashed: {exc}")
-            build_log.append(
-                {
-                    "phase": phase_name,
-                    "status": "error",
-                    "duration_s": round(time.monotonic() - phase_started, 2),
-                    "message_count": 0,
-                    "tool_counts": {},
-                    "files_written": [],
-                    "files_deleted": [],
-                    "shell_runs": [],
-                    "final_summary": "",
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
-            )
-            continue
-
-        summary = _summarize_messages(result.get("messages", []))
+    try:
+        result = await agent.ainvoke(
+            {"messages": [HumanMessage(content=task)]},
+            config={"recursion_limit": PER_PHASE_RECURSION_LIMIT},
+        )
+    except Exception as exc:
+        logger.exception(f"{NODE}: {phase_name!r} crashed: {exc}")
+        duration = round(time.monotonic() - phase_started, 2)
+        log_node_end(NODE, thread_id, duration=duration)
         entry = {
             "phase": phase_name,
-            "status": "completed",
-            "duration_s": round(time.monotonic() - phase_started, 2),
-            **summary,
+            "status": "error",
+            "duration_s": duration,
+            "message_count": 0,
+            "tool_counts": {},
+            "files_written": [],
+            "files_deleted": [],
+            "shell_runs": [],
+            "final_summary": f"{type(exc).__name__}: {exc}",
+            "error": f"{type(exc).__name__}: {exc}",
         }
-        build_log.append(entry)
-        logger.info(
-            f"{NODE}: phase {idx} done — "
-            f"{len(summary['files_written'])} files, "
-            f"{summary['message_count']} msgs, "
-            f"{entry['duration_s']}s"
-        )
+        out: dict = {"build_log": [entry], "fixer_pass_index": 0}
+        if not code_reviews:
+            out["build_phase_index"] = build_phase_index + 1
+        return out
 
-    log_node_end(
-        NODE,
-        thread_id,
-        duration=time.monotonic() - started,
-        phases=len(phases),
-        completed=sum(1 for e in build_log if e["status"] == "completed"),
+    summary = _summarize_messages(result.get("messages", []))
+    duration = round(time.monotonic() - phase_started, 2)
+    entry = {
+        "phase": phase_name,
+        "status": "completed",
+        "duration_s": duration,
+        **summary,
+    }
+    logger.info(
+        f"{NODE}: {phase_name!r} done — "
+        f"{len(summary['files_written'])} files, "
+        f"{summary['message_count']} msgs, "
+        f"{duration}s"
     )
-    return {"build_log": build_log}
+    log_node_end(NODE, thread_id, duration=time.monotonic() - started)
+
+    out: dict = {"build_log": [entry], "fixer_pass_index": 0}
+    if not code_reviews:
+        out["build_phase_index"] = build_phase_index + 1
+
+    # Commit + push, then close the relevant GitHub issue
+    github_repo: str | None = state.get("github_repo")
+    issue_map: dict = state.get("github_issue_map") or {}
+    settings = get_settings()
+
+    if code_reviews:
+        review_seq = len(code_reviews) - 1
+        commit_msg = f"fix: address code review pass {review_seq + 1}"
+        record = await git_commit_push(workspace, commit_msg, NODE, github_repo)
+        if record:
+            out["git_commits"] = [record]
+        # Close all review issues from this pass
+        if github_repo and settings.github_token and settings.github_owner:
+            github = GitHubService(settings.github_token, settings.github_owner)
+            try:
+                for key, issue_num in issue_map.items():
+                    if key.startswith(f"review:{review_seq}:"):
+                        await github.close_issue(github_repo, issue_num, f"Fixed in {record['sha'] if record else '?'}")
+            finally:
+                await github.aclose()
+    else:
+        n_files = len(summary["files_written"])
+        commit_msg = f"feat(phase-{build_phase_index + 1}): {phase_name} — {n_files} file{'s' if n_files != 1 else ''}"
+        record = await git_commit_push(workspace, commit_msg, NODE, github_repo)
+        if record:
+            out["git_commits"] = [record]
+        # Close the phase GitHub issue
+        if github_repo and settings.github_token and settings.github_owner:
+            phase_key = f"phase:{phase_name}"
+            issue_num = issue_map.get(phase_key)
+            if issue_num:
+                github = GitHubService(settings.github_token, settings.github_owner)
+                try:
+                    await github.close_issue(
+                        github_repo, issue_num,
+                        f"Built in commit {record['sha'] if record else '?'}"
+                    )
+                finally:
+                    await github.aclose()
+
+    return out

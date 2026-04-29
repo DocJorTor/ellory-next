@@ -142,14 +142,16 @@ export type CodeReviewEntry = {
 
 export type FixerPass = {
   pass: number;
-  status: "clean" | "fixed" | "remaining" | "diagnose_error" | "agent_error";
+  status: "clean" | "fixed" | "remaining" | "build_remaining" | "diagnose_error" | "agent_error";
   duration_s: number;
   typecheck_passing: boolean;
   lint_passing: boolean;
   tests_passing: boolean;
+  build_passing: boolean;
   typecheck_exit: number;
   lint_exit: number;
   tests_exit: number;
+  build_exit: number;
   message_count: number;
   tool_counts: Record<string, number>;
   files_written: string[];

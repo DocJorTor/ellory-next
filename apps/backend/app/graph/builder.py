@@ -12,6 +12,7 @@ from app.graph.nodes.design_director import design_director_node
 from app.graph.nodes.docs_writer import docs_writer_node
 from app.graph.nodes.feature_builder import feature_builder_node
 from app.graph.nodes.feature_test_writer import feature_test_writer_node
+from app.graph.nodes.github_setup import github_setup_node
 from app.graph.nodes.planner import planner_node
 from app.graph.nodes.product_manager import product_manager_node
 from app.graph.nodes.researcher import researcher_node
@@ -21,6 +22,8 @@ from app.graph.nodes.test_writer import test_writer_node
 from app.graph.state import ElloryState
 
 MAX_ARCH_REVISIONS = 3
+MAX_FIXER_PASSES = 3
+MAX_CODE_REVIEWS = 3  # max fix-and-re-review cycles before shipping regardless
 
 
 def _route_after_decision(state: ElloryState) -> str:
@@ -59,17 +62,51 @@ def _route_after_test_writer(state: ElloryState) -> str:
 def _route_after_builder(state: ElloryState) -> str:
     if state.get("errors"):
         return END
+    # Code review fix pass just finished — go straight to fixer for re-check
+    code_reviews = state.get("code_reviews") or []
+    if code_reviews:
+        return "consistency_fixer"
+    # Phase-by-phase build: check if more phases remain
+    plan = state.get("implementation_plan") or {}
+    phases = plan.get("phases") or []
+    build_phase_index = state.get("build_phase_index") or 0
+    if build_phase_index < len(phases):
+        return "agentic_builder"
     return "consistency_fixer"
 
 
 def _route_after_fixer(state: ElloryState) -> str:
     if state.get("errors"):
         return END
-    # After the MVP docs_writer runs it sets mvp_complete=True.
-    # Subsequent fixer passes (from feature upgrades) route back to product_manager.
-    if state.get("mvp_complete"):
-        return "product_manager"
-    return "code_reviewer"
+    dest = "product_manager" if state.get("mvp_complete") else "code_reviewer"
+    passes = state.get("fixer_passes") or []
+    if not passes:
+        return dest
+    last = passes[-1]
+    fixer_pass_index = state.get("fixer_pass_index") or 0
+    # Terminal statuses — stop looping
+    if last["status"] in ("clean", "build_remaining", "diagnose_error", "agent_error"):
+        return dest
+    # Max passes reached
+    if fixer_pass_index >= MAX_FIXER_PASSES:
+        return dest
+    # Still has errors and budget remains — run another pass
+    return "consistency_fixer"
+
+
+def _route_after_code_review(state: ElloryState) -> str:
+    if state.get("errors"):
+        return END
+    reviews = state.get("code_reviews") or []
+    if not reviews:
+        return "docs_writer"
+    latest = reviews[-1]
+    if latest.get("approved"):
+        return "docs_writer"
+    # Not approved — send back for fixes unless we've hit the hard cap
+    if len(reviews) >= MAX_CODE_REVIEWS:
+        return "docs_writer"
+    return "agentic_builder"
 
 
 def _route_after_pm(state: ElloryState) -> str:
@@ -92,6 +129,7 @@ def build_graph(checkpointer=None):
     graph.add_node("critic", critic_node)
     graph.add_node("planner", planner_node)
     graph.add_node("design_director", design_director_node)
+    graph.add_node("github_setup", github_setup_node)
     graph.add_node("stack_bootstrapper", stack_bootstrapper_node)
     graph.add_node("stack_researcher", stack_researcher_node)
 
@@ -124,7 +162,8 @@ def build_graph(checkpointer=None):
         _route_after_critic,
         {"architect": "architect", "planner": "planner", END: END},
     )
-    graph.add_edge("planner", "stack_researcher")
+    graph.add_edge("planner", "github_setup")
+    graph.add_edge("github_setup", "stack_researcher")
     graph.add_edge("stack_researcher", "design_director")
     graph.add_edge("design_director", "stack_bootstrapper")
 
@@ -143,15 +182,20 @@ def build_graph(checkpointer=None):
     graph.add_conditional_edges(
         "agentic_builder",
         _route_after_builder,
-        {"consistency_fixer": "consistency_fixer", END: END},
+        {"agentic_builder": "agentic_builder", "consistency_fixer": "consistency_fixer", END: END},
     )
-    # consistency_fixer routes to code_reviewer (MVP) or product_manager (post-feature)
+    # consistency_fixer routes to code_reviewer (MVP) or product_manager (post-feature),
+    # or loops back to itself for another pass when errors remain and budget allows.
     graph.add_conditional_edges(
         "consistency_fixer",
         _route_after_fixer,
-        {"code_reviewer": "code_reviewer", "product_manager": "product_manager", END: END},
+        {"code_reviewer": "code_reviewer", "product_manager": "product_manager", "consistency_fixer": "consistency_fixer", END: END},
     )
-    graph.add_edge("code_reviewer", "docs_writer")
+    graph.add_conditional_edges(
+        "code_reviewer",
+        _route_after_code_review,
+        {"agentic_builder": "agentic_builder", "docs_writer": "docs_writer", END: END},
+    )
     # docs_writer → product_manager (starts upgrade loop)
     graph.add_edge("docs_writer", "product_manager")
 

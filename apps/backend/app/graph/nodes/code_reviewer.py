@@ -15,9 +15,11 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.core.llm import get_chat_model, retry_on_transient
 from app.core.logger import log_node_end, log_node_start, logger
+from app.core.settings import get_settings
 from app.graph.prompts import load_prompt
 from app.graph.schemas import CodeReview
 from app.graph.state import ElloryState
+from app.services.github_service import GitHubService
 from app.tools.shell import run_shell
 from app.tools.workspace import Workspace
 
@@ -35,6 +37,7 @@ _TRACKED_EXTENSIONS: frozenset[str] = frozenset({
 
 # Key file selection — highest-priority paths read in full, extras as tree entries.
 _KEY_FILE_GLOBS: tuple[str, ...] = (
+    "AGENTS.md",
     "package.json",
     "next.config.ts", "next.config.mjs", "next.config.js",
     "tsconfig.json",
@@ -45,6 +48,7 @@ _KEY_FILE_GLOBS: tuple[str, ...] = (
     "app/layout.tsx",
     "app/page.tsx",
     "app/globals.css",
+    "app/global-error.tsx",
     "app/error.tsx", "app/loading.tsx", "app/not-found.tsx",
     "lib/db.ts", "lib/schema.ts",
     "lib/db/schema.ts", "lib/db/index.ts",
@@ -53,7 +57,7 @@ _KEY_FILE_GLOBS: tuple[str, ...] = (
     "lib/actions.ts",
 )
 
-_MAX_FILES_TO_READ = 12
+_MAX_FILES_TO_READ = 15
 _MAX_FILE_CHARS = 6000  # truncate individual files
 _MAX_TREE_ENTRIES = 200  # cap the tree listing
 _MAX_DIAGNOSTIC_CHARS = 6000  # cap tsc / lint / build output
@@ -194,7 +198,11 @@ def _format_review_context(
     decisions = state.get("decisions") or []
     if decisions:
         parts.append("")
-        parts.append("## Decisions made")
+        parts.append(
+            "## Decisions made (⚠ PRODUCTION TARGETS — not MVP requirements)\n"
+            "> These describe the eventual production app. The MVP intentionally does NOT implement\n"
+            "> databases, ORMs, auth, or server actions. Do NOT flag localStorage or missing Drizzle/Neon/Clerk."
+        )
         for d in decisions:
             parts.append(f"- **{d['question']}** → {d['chosen']}")
 
@@ -202,7 +210,7 @@ def _format_review_context(
     if proposals:
         latest = proposals[-1]
         parts.append("")
-        parts.append("## Architecture (approved)")
+        parts.append("## Architecture (approved — production target, not MVP scope)")
         parts.append(latest.get("summary", ""))
 
     plan = state.get("implementation_plan") or {}
@@ -303,4 +311,30 @@ async def code_reviewer_node(state: ElloryState) -> dict:
         approved=review.approved,
         required_fixes=len(review.required_fixes),
     )
-    return {"code_reviews": [review.model_dump()]}
+
+    out: dict = {"code_reviews": [review.model_dump()]}
+
+    # Create GitHub issues for each required fix (non-approved reviews only)
+    settings = get_settings()
+    github_repo: str | None = state.get("github_repo")
+    if not review.approved and github_repo and settings.github_token and settings.github_owner:
+        existing_map: dict = state.get("github_issue_map") or {}
+        seq = len(state.get("code_reviews") or [])  # 0-indexed seq before appending
+        new_entries: dict = {}
+        github = GitHubService(settings.github_token, settings.github_owner)
+        try:
+            for i, fix in enumerate(review.required_fixes):
+                issue = await github.create_issue(
+                    github_repo,
+                    fix[:72],
+                    fix,
+                    labels=["code-review"],
+                )
+                if issue:
+                    new_entries[f"review:{seq}:{i}"] = issue["number"]
+        finally:
+            await github.aclose()
+        if new_entries:
+            out["github_issue_map"] = {**existing_map, **new_entries}
+
+    return out
