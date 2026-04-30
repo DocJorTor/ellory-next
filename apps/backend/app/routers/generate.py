@@ -80,7 +80,7 @@ def _design_brief_summary(brief: dict | None) -> str:
     if not brief:
         return ""
     direction = brief.get("direction_summary", "")
-    components = brief.get("required_shadcn_components") or []
+    components = brief.get("required_shadcn_components", [])
     return f"{direction} (components: {', '.join(components[:8])})"
 
 
@@ -131,15 +131,15 @@ async def generate(
 
     refined_dict = final_state["refined_idea"]
     refined = RefinedIdea(**refined_dict)
-    decision_dicts = final_state.get("decisions") or []
-    proposal_dicts = final_state.get("architecture_proposals") or []
-    review_dicts = final_state.get("critic_reviews") or []
-    plan_dict = final_state.get("implementation_plan")
-    bootstrap_log = final_state.get("bootstrap_log") or []
-    build_log = final_state.get("build_log") or []
-    fixer_passes = final_state.get("fixer_passes") or []
-    code_review_dicts = final_state.get("code_reviews") or []
-    design_brief_dict = final_state.get("design_brief")
+    decision_dicts = final_state.get("decisions", [])
+    proposal_dicts = final_state.get("architecture_proposals", [])
+    review_dicts = final_state.get("critic_reviews", [])
+    plan_dict = final_state.get("implementation_plan", {})
+    bootstrap_log = final_state.get("bootstrap_log", [])
+    build_log = final_state.get("build_log", [])
+    fixer_passes = final_state.get("fixer_passes", [])
+    code_review_dicts = final_state.get("code_reviews", [])
+    design_brief_dict = final_state.get("design_brief", {})
 
     await service.update_project_with_refined_idea(
         session, project, title=refined.title, refined_idea=refined_dict
@@ -427,9 +427,7 @@ async def _find_resume_config(graph, config: dict) -> dict:
     the current checkpoint already has pending nodes — we just clear errors
     and resume from there.
     """
-    current = await graph.aget_state(config)
-
-    if current is None:
+    if (current := await graph.aget_state(config)) is None:
         # No checkpoint at all — caller should pass initial state instead.
         return config
 
@@ -475,8 +473,7 @@ async def resume_stream(
     except ValueError:
         raise HTTPException(status_code=422, detail="invalid project_id")
 
-    project = await session.get(Project, pid)
-    if project is None:
+    if (project := await session.get(Project, pid)) is None:
         raise HTTPException(status_code=404, detail="project not found")
     if project.status == ProjectStatus.completed:
         raise HTTPException(status_code=400, detail="project already completed successfully — nothing to resume")
@@ -517,16 +514,14 @@ async def get_checkpoint(
     except ValueError:
         raise HTTPException(status_code=422, detail="invalid project_id")
 
-    project = await session.get(Project, pid)
-    if project is None:
+    if (project := await session.get(Project, pid)) is None:
         raise HTTPException(status_code=404, detail="project not found")
 
     thread_id = str(project.id)
     graph = request.app.state.graph
     config = _config(thread_id, request)
 
-    iv = await _get_interrupt_value(graph, config)
-    if iv is None:
+    if (iv := await _get_interrupt_value(graph, config)) is None:
         raise HTTPException(status_code=404, detail="no active checkpoint — project is not paused")
     return iv
 
@@ -544,8 +539,7 @@ async def checkpoint_stream(
     except ValueError:
         raise HTTPException(status_code=422, detail="invalid project_id")
 
-    project = await session.get(Project, pid)
-    if project is None:
+    if (project := await session.get(Project, pid)) is None:
         raise HTTPException(status_code=404, detail="project not found")
 
     thread_id = str(project.id)
@@ -553,8 +547,7 @@ async def checkpoint_stream(
     config = _config(thread_id, request)
 
     # Verify the graph is actually paused.
-    iv = await _get_interrupt_value(graph, config)
-    if iv is None:
+    if (_ := await _get_interrupt_value(graph, config)) is None:
         raise HTTPException(status_code=409, detail="project is not paused at a checkpoint")
 
     project.status = ProjectStatus.running
@@ -590,8 +583,7 @@ async def get_features(
     except ValueError:
         raise HTTPException(status_code=422, detail="invalid project_id")
 
-    project = await session.get(Project, pid)
-    if project is None:
+    if (project := await session.get(Project, pid)) is None:
         raise HTTPException(status_code=404, detail="project not found")
 
     thread_id = str(project.id)

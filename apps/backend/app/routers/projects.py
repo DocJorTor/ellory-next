@@ -51,8 +51,7 @@ async def get_project(
             selectinload(Project.code_reviews),
         )
     )
-    project = result.scalar_one_or_none()
-    if not project:
+    if not (project := result.scalar_one_or_none()):
         raise HTTPException(status_code=404, detail="project not found")
 
     run_result = await session.execute(
