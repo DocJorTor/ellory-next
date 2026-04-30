@@ -67,7 +67,7 @@ async def stack_bootstrapper_node(state: ElloryState) -> dict:
                 err = f"sanity {cmd} exit {result['exit_code']}"
                 log_node_end(NODE, thread_id, duration=time.monotonic() - started, steps=len(log))
                 return {"bootstrap_log": log, "errors": [f"stack_bootstrapper: {err}"]}
-        except (ShellToolError, Exception) as exc:
+        except Exception as exc:
             log.append(_err_entry("sanity", cmd, exc))
             log_node_end(NODE, thread_id, duration=time.monotonic() - started, steps=len(log))
             return {"bootstrap_log": log, "errors": [f"stack_bootstrapper.sanity: {exc}"]}
@@ -93,7 +93,7 @@ async def stack_bootstrapper_node(state: ElloryState) -> dict:
             err = f"create-next-app exit {result['exit_code']}"
             log_node_end(NODE, thread_id, duration=time.monotonic() - started, steps=len(log))
             return {"bootstrap_log": log, "errors": [f"stack_bootstrapper: {err}"]}
-    except (ShellToolError, Exception) as exc:
+    except Exception as exc:
         log.append(_err_entry("create_next_app", create_cmd, exc))
         log_node_end(NODE, thread_id, duration=time.monotonic() - started, steps=len(log))
         return {"bootstrap_log": log, "errors": [f"stack_bootstrapper.create_next_app: {exc}"]}
@@ -254,7 +254,7 @@ export default function NotFound() {
             logger.warning(
                 f"stack_bootstrapper: shadcn init exit {result['exit_code']} (non-fatal; Builder may retry)"
             )
-    except (ShellToolError, Exception) as exc:
+    except Exception as exc:
         log.append(_err_entry("shadcn_init", shadcn_cmd, exc))
         logger.warning(f"stack_bootstrapper.shadcn: {exc} (non-fatal)")
 
@@ -285,7 +285,7 @@ export default function NotFound() {
                     f"stack_bootstrapper: shadcn add exit {result['exit_code']} "
                     f"(components: {clean}; non-fatal, Builder may retry individually)"
                 )
-        except (ShellToolError, Exception) as exc:
+        except Exception as exc:
             log.append(_err_entry("shadcn_components", add_cmd, exc))
             logger.warning(f"stack_bootstrapper.shadcn_components: {exc} (non-fatal)")
 
@@ -339,7 +339,7 @@ export default function Error({
             logger.warning(
                 f"stack_bootstrapper: vitest install exit {result['exit_code']} (non-fatal)"
             )
-    except (ShellToolError, Exception) as exc:
+    except Exception as exc:
         log.append(_err_entry("vitest_install", vitest_cmd, exc))
         logger.warning(f"stack_bootstrapper.vitest: {exc} (non-fatal)")
 
@@ -398,7 +398,7 @@ export default defineConfig({
         try:
             result = await run_shell(cmd, workspace, timeout_s=30)
             log.append(_entry("inventory", result))
-        except (ShellToolError, Exception) as exc:
+        except Exception as exc:
             log.append(_err_entry("inventory", cmd, exc))
 
     # 6. Git init + initial commit + push to GitHub (if configured).
@@ -423,9 +423,18 @@ export default defineConfig({
         log.append(_entry("git_commit", r))
 
         if github_repo and settings.github_token:
-            remote_url = (
-                f"https://{settings.github_token}@github.com/{github_repo}.git"
+            # Write credentials to a file inside .git/ so the token never
+            # appears in shell argv (which would be logged by run_shell).
+            creds_file = workspace.root / ".git" / "credentials"
+            creds_file.write_text(
+                f"https://x-access-token:{settings.github_token}@github.com\n",
+                encoding="utf-8",
             )
+            await run_shell(
+                ["git", "config", "credential.helper", f"store --file {creds_file}"],
+                workspace, timeout_s=10,
+            )
+            remote_url = f"https://github.com/{github_repo}.git"
             await run_shell(
                 ["git", "remote", "add", "origin", remote_url], workspace, timeout_s=10
             )
@@ -443,7 +452,7 @@ export default defineConfig({
                 "node": NODE,
                 "ts": int(time.time()),
             })
-    except (ShellToolError, Exception) as exc:
+    except Exception as exc:
         logger.warning(f"{NODE}: git setup failed (non-fatal): {exc}")
         log.append(_err_entry("git_init", ["git", "..."], exc))
 

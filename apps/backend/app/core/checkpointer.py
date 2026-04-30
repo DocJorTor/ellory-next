@@ -7,7 +7,7 @@ from app.core.settings import get_settings
 
 
 def _psycopg_dsn() -> str:
-    return get_settings().async_database_url.replace(
+    return get_settings().database_url.replace(
         "postgresql+psycopg://", "postgresql://", 1
     )
 

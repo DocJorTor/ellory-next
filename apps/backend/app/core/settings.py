@@ -16,10 +16,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_dir: Path = Path("/tmp/ellory-logs")
 
-    async_database_url: str = Field(
-        default="postgresql+psycopg://postgres:password@localhost:5432/ellory_v2"
-    )
-    sync_database_url: str = Field(
+    database_url: str = Field(
         default="postgresql+psycopg://postgres:password@localhost:5432/ellory_v2"
     )
 

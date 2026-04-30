@@ -107,7 +107,7 @@ async def _fetch_one(
         resolve_tool, library_name=q.library, query=q.query
     )
     if not library_id:
-        logger.info(f"researcher: no Context7 match for {q.library!r}")
+        logger.debug(f"researcher: no Context7 match for {q.library!r}")
         return None
     docs = await _query_docs(docs_tool, library_id=library_id, query=q.query)
     if not docs:
@@ -173,7 +173,7 @@ async def researcher_node(state: ElloryState) -> dict:
             logger.warning(f"researcher fetch failed for {q.library!r}: {r!r}")
             continue
         if r is None:
-            logger.info(f"researcher: no docs returned for {q.library!r}")
+            logger.debug(f"researcher: no docs returned for {q.library!r}")
             continue
         notes.append(r)
 
